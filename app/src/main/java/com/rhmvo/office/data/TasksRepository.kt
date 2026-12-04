@@ -1,0 +1,649 @@
+package com.rhmvo.office.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.google.android.gms.tasks.Task
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.ListenerRegistration
+import com.rhmvo.office.model.TaskHelper
+import com.rhmvo.office.model.TaskItem
+import com.rhmvo.office.model.TaskSeedData
+import com.rhmvo.office.model.TaskTrack
+import com.rhmvo.office.model.TaskTrackHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class TasksOperationException(
+    override val message: String,
+    cause: Throwable? = null
+) : Exception(message, cause)
+
+data class TasksSnapshot(
+    val tasks: List<TaskItem>,
+    val tracks: List<TaskTrack>
+)
+
+object TasksErrorFormatter {
+    fun formatArabicError(err: Throwable): String {
+        if (FirestoreBackoffTracker.isResourceExhausted(err) || FirestoreBackoffTracker.isQuotaCoolingDown()) {
+            return FirestoreBackoffTracker.formatBackoffMessage()
+        }
+        val firestoreEx = findFirestoreException(err)
+        if (firestoreEx != null) {
+            return when (firestoreEx.code) {
+                FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED ->
+                    FirestoreBackoffTracker.formatBackoffMessage()
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "تعذر الوصول إلى المهام: تحقق من صلاحيات قاعدة البيانات."
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                    "تعذر الاتصال بقاعدة البيانات، تحقق من الإنترنت."
+                FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                    "انتهت جلسة التحقق، أعد المحاولة."
+                else -> {
+                    val raw = firestoreEx.message.orEmpty()
+                    if (raw.contains("429") || raw.contains("quota", ignoreCase = true)) {
+                        FirestoreBackoffTracker.formatBackoffMessage()
+                    } else {
+                        "تعذر تحديث المهام، تحقق من الاتصال وحاول مرة أخرى."
+                    }
+                }
+            }
+        }
+        val msg = err.message.orEmpty()
+        if (msg.contains("429") || msg.contains("quota", ignoreCase = true) ||
+            msg.contains("RESOURCE_EXHAUSTED", ignoreCase = true)
+        ) {
+            return FirestoreBackoffTracker.formatBackoffMessage()
+        }
+        return "تعذر حفظ التغيير في المهام، تحقق من الاتصال وحاول مرة أخرى."
+    }
+
+    private fun findFirestoreException(err: Throwable?): FirebaseFirestoreException? {
+        var current = err
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current is FirebaseFirestoreException) return current
+            current = current.cause
+            depth++
+        }
+        return null
+    }
+}
+
+class TasksRepository private constructor(context: Context) {
+    private val appContext = context.applicationContext
+    private val taskPrefs: SharedPreferences =
+        appContext.getSharedPreferences(TASKS_PREFS_NAME, Context.MODE_PRIVATE)
+    private val seedMutex = Mutex()
+    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+
+    // Persistent local cache enabled via OfficeFirestoreProvider
+    private val firestore: FirebaseFirestore by lazy {
+        OfficeFirestoreProvider.getFirestore(appContext)
+    }
+
+    // Exactly ONE listener for the tasks collection per process
+    private var tasksRegistration: ListenerRegistration? = null
+    private var observingJob: Job? = null
+    private var backoffRetryJob: Job? = null
+    private val hadObserverError = AtomicBoolean(false)
+
+    @Volatile
+    private var activeUsername: String? = null
+
+    private val _tasksSnapshotFlow = MutableStateFlow<TasksSnapshot?>(null)
+    val tasksSnapshotFlow: StateFlow<TasksSnapshot?> = _tasksSnapshotFlow.asStateFlow()
+
+    private val _errorFlow = MutableStateFlow<String?>(null)
+    val errorFlow: StateFlow<String?> = _errorFlow.asStateFlow()
+
+    init {
+        FirestoreBackoffTracker.addForegroundListener {
+            onAppForeground()
+        }
+    }
+
+    private fun onAppForeground() {
+        val usernameToResume = synchronized(lock) {
+            val username = activeUsername ?: return
+            if (tasksRegistration != null || observingJob?.isActive == true) {
+                return
+            }
+            if (FirestoreBackoffTracker.isQuotaCoolingDown()) {
+                if (FirestoreBackoffTracker.shouldScheduleAutoRetry()) {
+                    scheduleBackoffReconnectLocked(username)
+                }
+                null
+            } else {
+                username
+            }
+        }
+        if (usernameToResume != null && !FirestoreBackoffTracker.isAutoRetryPaused()) {
+            startObserving(usernameToResume)
+        }
+    }
+
+    fun isSeededLocally(): Boolean =
+        taskPrefs.getBoolean(KEY_TASKS_SEEDED, false)
+
+    private fun markSeededLocally() {
+        taskPrefs.edit().putBoolean(KEY_TASKS_SEEDED, true).apply()
+    }
+
+    fun signOut() {
+        stopObserving(clearData = true)
+        runCatching {
+            OfficeFirestoreProvider.getFirebaseAuth(appContext).signOut()
+        }
+    }
+
+    /**
+     * Seeds initial tasks ONLY when the server collection is verified empty via the single listener,
+     * never from cache, never after an error, and with zero extra `get()` calls.
+     */
+    private suspend fun seedInitialTasksOnEmptyServer(
+        username: String,
+        fromCache: Boolean,
+        hadErrorSnapshot: Boolean
+    ) {
+        if (fromCache || hadErrorSnapshot || hadObserverError.get()) return
+        if (isSeededLocally()) return
+        seedMutex.withLock {
+            if (fromCache || hadErrorSnapshot || hadObserverError.get()) return
+            if (isSeededLocally()) return
+            if (FirestoreBackoffTracker.isQuotaCoolingDown() ||
+                FirestoreBackoffTracker.isAutoRetryPaused() ||
+                FirestoreBackoffTracker.consecutiveFailuresCount() > 0
+            ) {
+                return
+            }
+            val existingTasks = _tasksSnapshotFlow.value?.tasks.orEmpty()
+            if (existingTasks.isNotEmpty()) {
+                markSeededLocally()
+                return
+            }
+            try {
+                OfficeFirestoreProvider.ensureAuthenticated(appContext, username)
+                val collectionRef = firestore.collection(TASKS_COLLECTION)
+                val seedEntries = TaskSeedData.initialTasks
+
+                val batch = firestore.batch()
+                for (entry in seedEntries) {
+                    val docRef = collectionRef.document(entry.id)
+                    val data = hashMapOf<String, Any>(
+                        FIELD_TEXT to entry.text,
+                        FIELD_DONE to false,
+                        FIELD_STARRED to entry.starred,
+                        FIELD_ORDER to entry.order,
+                        FIELD_CREATED_AT to FieldValue.serverTimestamp()
+                    )
+                    batch.set(docRef, data)
+                }
+                batch.commit().awaitResult()
+                markSeededLocally()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                hadObserverError.set(true)
+                if (FirestoreBackoffTracker.isResourceExhausted(e)) {
+                    FirestoreBackoffTracker.recordQuotaExhaustedIfNotCoolingDown()
+                }
+            }
+        }
+    }
+
+    /**
+     * Starts exactly ONE snapshot listener for the tasks collection per process.
+     * Subsequent calls or tab switches will NOT re-attach or re-query.
+     */
+    fun startObserving(username: String, forceManual: Boolean = false) {
+        synchronized(lock) {
+            if (activeUsername == username && (tasksRegistration != null || observingJob?.isActive == true)) {
+                // Exactly ONE listener per process — do not recreate
+                return
+            }
+            if (!forceManual &&
+                (FirestoreBackoffTracker.isQuotaCoolingDown() || FirestoreBackoffTracker.isAutoRetryPaused())
+            ) {
+                activeUsername = username
+                _errorFlow.value = FirestoreBackoffTracker.formatBackoffMessage()
+                if (FirestoreBackoffTracker.shouldScheduleAutoRetry()) {
+                    scheduleBackoffReconnectLocked(username)
+                }
+                return
+            }
+            backoffRetryJob?.cancel()
+            backoffRetryJob = null
+            stopObservingInternalLocked()
+            activeUsername = username
+
+            observingJob = repositoryScope.launch {
+                val thisJob = coroutineContext[Job]
+                try {
+                    OfficeFirestoreProvider.ensureAuthenticated(appContext, username)
+                    synchronized(lock) {
+                        if (observingJob !== thisJob ||
+                            activeUsername != username ||
+                            tasksRegistration != null
+                        ) {
+                            return@launch
+                        }
+                        tasksRegistration = firestore.collection(TASKS_COLLECTION)
+                            .addSnapshotListener { snapshot, error ->
+                                if (error != null) {
+                                    hadObserverError.set(true)
+                                    val isQuota = FirestoreBackoffTracker.isResourceExhausted(error)
+                                    if (isQuota) {
+                                        FirestoreBackoffTracker.recordQuotaExhaustedIfNotCoolingDown()
+                                        synchronized(lock) {
+                                            stopObservingInternalLocked()
+                                            if (activeUsername == username &&
+                                                FirestoreBackoffTracker.shouldScheduleAutoRetry()
+                                            ) {
+                                                scheduleBackoffReconnectLocked(username)
+                                            }
+                                        }
+                                        _errorFlow.value = FirestoreBackoffTracker.formatBackoffMessage()
+                                    } else {
+                                        _errorFlow.value = TasksErrorFormatter.formatArabicError(error)
+                                    }
+                                    // Preserve last successful _tasksSnapshotFlow value
+                                    return@addSnapshotListener
+                                }
+                                if (snapshot != null) {
+                                    val isFromCache = snapshot.metadata.isFromCache
+                                    if (!isFromCache) {
+                                        FirestoreBackoffTracker.recordSuccess()
+                                        _errorFlow.value = null
+                                    }
+                                    val taskDocs = snapshot.documents.filterNot { it.id == TRACKS_DOC_ID }
+                                    if (!isSeededLocally()) {
+                                        if (taskDocs.isNotEmpty()) {
+                                            markSeededLocally()
+                                        } else if (TaskHelper.shouldAllowSeedingOnSnapshot(
+                                                isSeededLocally = isSeededLocally(),
+                                                taskDocCount = taskDocs.size,
+                                                isFromCache = isFromCache,
+                                                hadError = hadObserverError.get(),
+                                                isQuotaBlocked = FirestoreBackoffTracker.isQuotaCoolingDown() ||
+                                                    FirestoreBackoffTracker.isAutoRetryPaused() ||
+                                                    FirestoreBackoffTracker.consecutiveFailuresCount() > 0
+                                            )
+                                        ) {
+                                            val errorSnapshotFlag = hadObserverError.get()
+                                            repositoryScope.launch {
+                                                seedInitialTasksOnEmptyServer(
+                                                    username = username,
+                                                    fromCache = isFromCache,
+                                                    hadErrorSnapshot = errorSnapshotFlag
+                                                )
+                                            }
+                                        }
+                                    }
+                                    val tracksDoc = snapshot.documents.firstOrNull { it.id == TRACKS_DOC_ID }
+                                    val tracks = parseTracksDocument(tracksDoc)
+                                    val parsed = taskDocs.mapNotNull { doc ->
+                                        parseTaskDocument(doc)
+                                    }
+                                    _tasksSnapshotFlow.value = TasksSnapshot(
+                                        tasks = TaskHelper.sortTasks(parsed),
+                                        tracks = tracks
+                                    )
+                                }
+                            }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    hadObserverError.set(true)
+                    if (FirestoreBackoffTracker.isResourceExhausted(e)) {
+                        FirestoreBackoffTracker.recordQuotaExhaustedIfNotCoolingDown()
+                        synchronized(lock) {
+                            if (activeUsername == username &&
+                                FirestoreBackoffTracker.shouldScheduleAutoRetry()
+                            ) {
+                                scheduleBackoffReconnectLocked(username)
+                            }
+                        }
+                        _errorFlow.value = FirestoreBackoffTracker.formatBackoffMessage()
+                    } else {
+                        _errorFlow.value = TasksErrorFormatter.formatArabicError(e)
+                    }
+                    // Preserve last successful _tasksSnapshotFlow value
+                }
+            }
+        }
+    }
+
+    fun manualRetry(username: String) {
+        FirestoreBackoffTracker.prepareManualRetry()
+        _errorFlow.value = null
+        startObserving(username, forceManual = true)
+    }
+
+    private fun scheduleBackoffReconnectLocked(username: String) {
+        if (!FirestoreBackoffTracker.shouldScheduleAutoRetry()) return
+        if (backoffRetryJob?.isActive == true) return
+        val waitMs = FirestoreBackoffTracker.remainingCooldownMs()
+            .coerceAtLeast(FirestoreBackoffTracker.COOLDOWN_MS)
+        backoffRetryJob = repositoryScope.launch {
+            delay(waitMs)
+            val stillActive = synchronized(lock) { activeUsername == username }
+            if (stillActive &&
+                FirestoreBackoffTracker.shouldScheduleAutoRetry() &&
+                !FirestoreBackoffTracker.isQuotaCoolingDown()
+            ) {
+                startObserving(username)
+            }
+        }
+    }
+
+    fun stopObserving(clearData: Boolean = true) {
+        synchronized(lock) {
+            backoffRetryJob?.cancel()
+            backoffRetryJob = null
+            stopObservingInternalLocked()
+            activeUsername = null
+            if (clearData) {
+                hadObserverError.set(false)
+                _tasksSnapshotFlow.value = null
+                _errorFlow.value = null
+            }
+        }
+    }
+
+    private fun stopObservingInternalLocked() {
+        observingJob?.cancel()
+        observingJob = null
+        tasksRegistration?.remove()
+        tasksRegistration = null
+    }
+
+    suspend fun addTask(
+        username: String,
+        text: String,
+        starred: Boolean,
+        order: Long,
+        trackId: String? = null
+    ): Result<Unit> = executeWrite(username) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return@executeWrite
+        val docRef = firestore.collection(TASKS_COLLECTION).document()
+        val data = hashMapOf<String, Any>(
+            FIELD_TEXT to trimmed,
+            FIELD_DONE to false,
+            FIELD_STARRED to starred,
+            FIELD_ORDER to order,
+            FIELD_CREATED_AT to FieldValue.serverTimestamp()
+        )
+        val normalizedTrackId = trackId?.trim()?.takeIf { it.isNotEmpty() && it != TaskTrack.DEFAULT_ID }
+        if (normalizedTrackId != null) {
+            data[FIELD_TRACK_ID] = normalizedTrackId
+        }
+        docRef.set(data).awaitResult()
+    }
+
+    suspend fun setTaskDone(
+        username: String,
+        taskId: String,
+        done: Boolean
+    ): Result<Unit> = executeWrite(username) {
+        firestore.collection(TASKS_COLLECTION)
+            .document(taskId)
+            .update(FIELD_DONE, done)
+            .awaitResult()
+    }
+
+    suspend fun setTaskDoneAndArchived(
+        username: String,
+        task: TaskItem,
+        done: Boolean
+    ): Result<Unit> = executeWrite(username) {
+        val updates = TaskHelper.buildCompletionUpdatePayload(task, done)
+        firestore.collection(TASKS_COLLECTION)
+            .document(task.id)
+            .update(updates)
+            .awaitResult()
+    }
+
+    suspend fun setTaskStarred(
+        username: String,
+        taskId: String,
+        starred: Boolean
+    ): Result<Unit> = executeWrite(username) {
+        firestore.collection(TASKS_COLLECTION)
+            .document(taskId)
+            .update(FIELD_STARRED, starred)
+            .awaitResult()
+    }
+
+    suspend fun updateTaskText(
+        username: String,
+        taskId: String,
+        newText: String
+    ): Result<Unit> = executeWrite(username) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return@executeWrite
+        firestore.collection(TASKS_COLLECTION)
+            .document(taskId)
+            .update(FIELD_TEXT, trimmed)
+            .awaitResult()
+    }
+
+    suspend fun deleteTask(
+        username: String,
+        taskId: String
+    ): Result<Unit> = executeWrite(username) {
+        firestore.collection(TASKS_COLLECTION)
+            .document(taskId)
+            .delete()
+            .awaitResult()
+    }
+
+    suspend fun setTaskArchived(
+        username: String,
+        task: TaskItem,
+        archived: Boolean
+    ): Result<Unit> = executeWrite(username) {
+        val updates = TaskHelper.buildArchiveUpdatePayload(task, archived)
+        firestore.collection(TASKS_COLLECTION)
+            .document(task.id)
+            .update(updates)
+            .awaitResult()
+    }
+
+    suspend fun archiveTasks(
+        username: String,
+        tasks: List<TaskItem>
+    ): Result<Unit> = executeWrite(username) {
+        if (tasks.isEmpty()) return@executeWrite
+        val collection = firestore.collection(TASKS_COLLECTION)
+        for (chunk in tasks.chunked(450)) {
+            val batch = firestore.batch()
+            for (task in chunk) {
+                val updates = TaskHelper.buildArchiveUpdatePayload(task, archived = true)
+                batch.update(collection.document(task.id), updates)
+            }
+            batch.commit().awaitResult()
+        }
+    }
+
+    suspend fun reorderTasks(
+        username: String,
+        orderUpdates: List<Pair<String, Long>>
+    ): Result<Unit> = executeWrite(username) {
+        if (orderUpdates.isEmpty()) return@executeWrite
+        val batch = firestore.batch()
+        val collection = firestore.collection(TASKS_COLLECTION)
+        for ((taskId, newOrder) in orderUpdates) {
+            batch.update(collection.document(taskId), FIELD_ORDER, newOrder)
+        }
+        batch.commit().awaitResult()
+    }
+
+    suspend fun saveTracks(
+        username: String,
+        tracks: List<TaskTrack>
+    ): Result<Unit> = executeWrite(username) {
+        val normalized = TaskTrackHelper.normalizeSequentialOrders(
+            TaskTrackHelper.ensureDefaultAndSort(tracks)
+        )
+        firestore.collection(TASKS_COLLECTION)
+            .document(TRACKS_DOC_ID)
+            .set(buildTracksDocumentMap(normalized))
+            .awaitResult()
+    }
+
+    suspend fun deleteTrackAndResetTasks(
+        username: String,
+        updatedTracks: List<TaskTrack>,
+        affectedTaskIds: List<String>
+    ): Result<Unit> = executeWrite(username) {
+        val normalized = TaskTrackHelper.normalizeSequentialOrders(
+            TaskTrackHelper.ensureDefaultAndSort(updatedTracks)
+        )
+        val collection = firestore.collection(TASKS_COLLECTION)
+        val batch = firestore.batch()
+        batch.set(collection.document(TRACKS_DOC_ID), buildTracksDocumentMap(normalized))
+        for (taskId in affectedTaskIds) {
+            batch.update(collection.document(taskId), FIELD_TRACK_ID, FieldValue.delete())
+        }
+        batch.commit().awaitResult()
+    }
+
+    private suspend fun executeWrite(
+        username: String,
+        block: suspend () -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (FirestoreBackoffTracker.isQuotaCoolingDown()) {
+            return@withContext Result.failure(
+                TasksOperationException(FirestoreBackoffTracker.formatBackoffMessage())
+            )
+        }
+        try {
+            OfficeFirestoreProvider.ensureAuthenticated(appContext, username)
+            block()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (FirestoreBackoffTracker.isResourceExhausted(e)) {
+                FirestoreBackoffTracker.recordQuotaExhaustedIfNotCoolingDown()
+            }
+            Result.failure(TasksOperationException(TasksErrorFormatter.formatArabicError(e), e))
+        }
+    }
+
+    private fun parseTaskDocument(doc: DocumentSnapshot): TaskItem? {
+        if (doc.id == TRACKS_DOC_ID) return null
+        val rawData = doc.data ?: return null
+        val createdAtMillis = doc.getTimestamp(
+            FIELD_CREATED_AT,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+        )?.toDate()?.time ?: 0L
+        return TaskHelper.parseFromMap(
+            id = doc.id,
+            data = rawData,
+            createdAtMillis = createdAtMillis
+        )
+    }
+
+    private fun parseTracksDocument(doc: DocumentSnapshot?): List<TaskTrack> {
+        if (doc == null || !doc.exists()) {
+            return listOf(TaskTrack.defaultTrack())
+        }
+        val rawItems = doc.get(FIELD_TRACKS) as? List<*> ?: return listOf(TaskTrack.defaultTrack())
+        val parsed = rawItems.mapNotNull { entry ->
+            val map = entry as? Map<*, *> ?: return@mapNotNull null
+            val id = (map[FIELD_TRACK_ITEM_ID] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@mapNotNull null
+            val name = (map[FIELD_TRACK_ITEM_NAME] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (id == TaskTrack.DEFAULT_ID) TaskTrack.DEFAULT_NAME else return@mapNotNull null
+            val order = (map[FIELD_TRACK_ITEM_ORDER] as? Number)?.toLong() ?: 0L
+            val pinned = map[FIELD_TRACK_ITEM_PINNED] as? Boolean ?: false
+            TaskTrack(
+                id = id,
+                name = name,
+                order = order,
+                pinned = pinned
+            )
+        }
+        return TaskTrackHelper.ensureDefaultAndSort(parsed)
+    }
+
+    private fun buildTracksDocumentMap(tracks: List<TaskTrack>): HashMap<String, Any> {
+        val items = tracks.map { track ->
+            hashMapOf<String, Any>(
+                FIELD_TRACK_ITEM_ID to track.id,
+                FIELD_TRACK_ITEM_NAME to track.name,
+                FIELD_TRACK_ITEM_ORDER to track.order,
+                FIELD_TRACK_ITEM_PINNED to track.pinned
+            )
+        }
+        // Intentionally NO "text" field so task parsers skip this document
+        return hashMapOf(FIELD_TRACKS to items)
+    }
+
+    private suspend fun <T> Task<T>.awaitResult(): T = suspendCancellableCoroutine { cont ->
+        addOnSuccessListener { result ->
+            if (cont.isActive) cont.resume(result)
+        }
+        addOnFailureListener { exception ->
+            if (cont.isActive) cont.resumeWithException(exception)
+        }
+        addOnCanceledListener {
+            if (cont.isActive) cont.cancel()
+        }
+    }
+
+    companion object {
+        private const val TASKS_PREFS_NAME = "rhmvo_tasks_prefs"
+        private const val KEY_TASKS_SEEDED = "tasks_seeded_v1"
+
+        const val TASKS_COLLECTION = "tasks"
+        const val TRACKS_DOC_ID = "_tracks"
+        const val FIELD_TEXT = "text"
+        const val FIELD_DONE = "done"
+        const val FIELD_STARRED = "starred"
+        const val FIELD_ORDER = "order"
+        const val FIELD_CREATED_AT = "createdAt"
+        const val FIELD_TRACK_ID = "trackId"
+        const val FIELD_ARCHIVED = TaskHelper.FIELD_ARCHIVED
+
+        const val FIELD_TRACKS = "tracks"
+        const val FIELD_TRACK_ITEM_ID = "id"
+        const val FIELD_TRACK_ITEM_NAME = "name"
+        const val FIELD_TRACK_ITEM_ORDER = "order"
+        const val FIELD_TRACK_ITEM_PINNED = "pinned"
+
+        @Volatile
+        private var instance: TasksRepository? = null
+
+        fun getInstance(context: Context): TasksRepository {
+            return instance ?: synchronized(this) {
+                instance ?: TasksRepository(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

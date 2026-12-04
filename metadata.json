@@ -1,0 +1,6 @@
+{
+  "name": "RHM VO",
+  "description": "RHM VO - المكتب الافتراضي: تطبيق مراسلة داخلي للمكتب باللغة العربية",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
