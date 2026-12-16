@@ -43,12 +43,14 @@ import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Icon
@@ -86,10 +88,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rhmvo.office.model.AppTab
 import com.rhmvo.office.model.TabSwipeNavigator
 import com.rhmvo.office.model.TaskHelper
-import com.rhmvo.office.notifications.MessageSyncController
+import com.rhmvo.office.notifications.ReminderScheduler
 import com.rhmvo.office.notifications.NotificationHelper
 import com.rhmvo.office.ui.OfficeViewModel
-import com.rhmvo.office.ui.screens.ChatScreen
+import com.rhmvo.office.ui.screens.InstructionsScreen
 import com.rhmvo.office.ui.screens.LoginScreen
 import com.rhmvo.office.ui.screens.ProfileScreen
 import com.rhmvo.office.ui.screens.SettingsScreen
@@ -121,7 +123,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestNotificationPermissionIfNeeded()
         NotificationHelper.ensureChannels(this)
-        MessageSyncController.startOrRestoreIfLoggedIn(this)
+        ReminderScheduler.ensureScheduled(this)
         setContent {
             RhmVoApp()
         }
@@ -442,60 +444,11 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                                     )
                                                 }
 
-                                                AppTab.CHAT -> {
-                                                    ChatScreen(
-                                                        currentUser = user,
-                                                        profiles = profiles,
-                                                        messages = uiState.messages,
-                                                        tracks = uiState.tracks,
-                                                        targetEmployeeTrack = uiState.targetEmployeeTrack,
-                                                        hasLoadedSnapshot = uiState.hasLoadedMessagesSnapshot,
-                                                        isLoading = uiState.isLoadingMessages,
-                                                        errorMessage = uiState.chatError,
-                                                        onRetry = viewModel::retryMessages,
-                                                        draftMessage = uiState.draftMessage,
-                                                        replyingTo = uiState.replyingTo,
-                                                        pendingImageBitmap = uiState.pendingImageBitmap,
-                                                        isProcessingImage = uiState.isProcessingImage,
-                                                        isRecordingVoice = uiState.isRecordingVoice,
-                                                        recordingElapsedSec = uiState.recordingElapsedSec,
-                                                        isSending = uiState.isSending,
-                                                        chatMode = uiState.chatMode,
-                                                        notificationsServiceEnabled = uiState.notificationsServiceEnabled,
-                                                        onToggleChatMode = viewModel::toggleChatMode,
-                                                        onSelectTargetEmployee = viewModel::selectTargetEmployeeTrack,
-                                                        onClearTargetEmployee = viewModel::clearTargetEmployeeTrack,
-                                                        onDraftChange = viewModel::onDraftMessageChange,
-                                                        onStartReply = viewModel::startReplyTo,
-                                                        onClearReply = viewModel::clearReplyTarget,
-                                                        onToggleReaction = viewModel::toggleReaction,
-                                                        onImagePicked = viewModel::attachPickedImage,
-                                                        onImagePickCancelled = viewModel::onImagePickCancelled,
-                                                        onImagePickFailed = viewModel::onImagePickLaunchFailed,
-                                                        onClearPendingImage = viewModel::clearPendingImage,
-                                                        onSend = viewModel::sendMessage,
-                                                        onStartVoiceRecording = viewModel::startVoiceRecording,
-                                                        onStopAndSendVoiceRecording = viewModel::stopAndSendVoiceRecording,
-                                                        onCancelVoiceRecording = viewModel::cancelVoiceRecording,
-                                                        onMicPermissionDenied = viewModel::showMicPermissionDeniedError,
-                                                        onAudioPlaybackError = viewModel::showAudioPlaybackError,
-                                                        onNotificationPermissionResult = viewModel::onNotificationPermissionResult,
-                                                        onToggleNotificationsService = viewModel::toggleNotificationsService,
-                                                        onEditProfile = viewModel::openProfileEdit,
-                                                        onOpenSettings = viewModel::openSettings,
-                                                        onRefresh = viewModel::refreshGroupMessages,
-                                                        onLogout = viewModel::logout,
-                                                        onLoadMedia = viewModel::loadFullMediaForMessage,
-                                                        onLoadOlderMessages = viewModel::loadOlderMessages,
-                                                        hasBottomNavBar = showBottomBar,
-                                                        onFullscreenViewerChange = { isOpen ->
-                                                            isFullscreenViewerOpen = isOpen
-                                                        },
-                                                        isTabActive = uiState.selectedTab == AppTab.CHAT,
-                                                        listState = chatListState
+                                                AppTab.INSTRUCTIONS -> {
+                                                    InstructionsScreen(
+                                                        currentUser = user
                                                     )
                                                 }
-
 
                                             AppTab.VIRTUAL_OFFICE -> {
                                                 VirtualOfficeScreen(
@@ -508,10 +461,8 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                                     onExecuteTask = { track, task ->
                                                         viewModel.sendTaskExecutionRequest(track, task)
                                                     },
-                                                    onChatWithEmployee = viewModel::startChatWithEmployee,
-                                                    onOpenGroupChat = {
-                                                        viewModel.selectTab(AppTab.CHAT)
-                                                    }
+                                                    onChatWithEmployee = { },
+                                                    onOpenGroupChat = { }
                                                 )
                                             }
                                             AppTab.SITES_AND_APPS -> {
@@ -601,7 +552,7 @@ private fun OfficeBottomNavigationBar(
                         val isSelected = selectedTab == tab
                         val labelText = when (tab) {
                             AppTab.TASKS -> stringResource(R.string.tab_tasks)
-                            AppTab.CHAT -> stringResource(R.string.tab_group_chat)
+                            AppTab.INSTRUCTIONS -> stringResource(R.string.tab_instructions)
                             AppTab.VIRTUAL_OFFICE -> stringResource(R.string.tab_virtual_office)
                             AppTab.SITES_AND_APPS -> stringResource(R.string.tab_sites_and_apps)
                             AppTab.TAGR_ONLINE -> stringResource(R.string.tab_tagr_online)
@@ -609,7 +560,7 @@ private fun OfficeBottomNavigationBar(
                         }
                         val iconVector = when (tab) {
                             AppTab.TASKS -> if (isSelected) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle
-                            AppTab.CHAT -> if (isSelected) Icons.Rounded.Forum else Icons.Outlined.Forum
+                            AppTab.INSTRUCTIONS -> if (isSelected) Icons.Rounded.MenuBook else Icons.Outlined.MenuBook
                             AppTab.VIRTUAL_OFFICE -> if (isSelected) Icons.Rounded.Apartment else Icons.Outlined.Apartment
                             AppTab.SITES_AND_APPS -> if (isSelected) Icons.Rounded.Language else Icons.Outlined.Language
                             AppTab.TAGR_ONLINE -> if (isSelected) Icons.Rounded.Storefront else Icons.Outlined.Storefront
@@ -617,7 +568,7 @@ private fun OfficeBottomNavigationBar(
                         }
                         val tag = when (tab) {
                             AppTab.TASKS -> "nav_tab_tasks"
-                            AppTab.CHAT -> "nav_tab_chat"
+                            AppTab.INSTRUCTIONS -> "nav_tab_instructions"
                             AppTab.VIRTUAL_OFFICE -> "nav_tab_virtual_office"
                             AppTab.SITES_AND_APPS -> "nav_tab_sites"
                             AppTab.TAGR_ONLINE -> "nav_tab_tagr_online"
@@ -678,7 +629,7 @@ private fun OfficeBottomNavigationBar(
         }
     }
 
-    if (selectedTab != AppTab.CHAT) {
+    if (selectedTab != AppTab.INSTRUCTIONS) {
         RhmVoTheme(darkTheme = true) {
             barContent()
         }
