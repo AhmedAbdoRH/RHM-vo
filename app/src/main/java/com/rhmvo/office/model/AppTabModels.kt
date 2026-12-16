@@ -4,7 +4,7 @@ enum class AppTab(
     val title: String,
     val url: String? = null
 ) {
-    CHAT(title = "الدردشة الجماعية"),
+    INSTRUCTIONS(title = "التعليمات"),
     TASKS(title = "المهام"),
     VIRTUAL_OFFICE(title = "مكتب RHM"),
     TAGR_ONLINE(
