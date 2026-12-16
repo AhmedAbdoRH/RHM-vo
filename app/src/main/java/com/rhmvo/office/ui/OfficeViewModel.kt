@@ -159,7 +159,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             startReadReceiptsOnce(username)
             launch {
                 messagesRepository.messagesFlow.filterNotNull().collect { list ->
-                    if (_uiState.value.selectedTab == AppTab.CHAT) markChatRead()
                     val resolved = list.map { attachLocalMedia(it) }
                     _uiState.update { current ->
                         val resolvedIds = resolved.map { it.id }.toHashSet()
@@ -797,9 +796,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(selectedTab = tab) }
-        if (tab == AppTab.CHAT) {
-            markChatRead()
-        }
     }
 
     private var readReceiptsStarted = false
@@ -1415,21 +1411,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleNotificationsService() {
-        val nextEnabled = !_uiState.value.notificationsServiceEnabled
-        MessageSyncController.setForegroundServiceEnabled(appContext, nextEnabled)
-        _uiState.update {
-            it.copy(notificationsServiceEnabled = nextEnabled)
-        }
+        // The chat (and its background message polling) is gone; this switch is inert now.
+        _uiState.update { it.copy(notificationsServiceEnabled = false) }
     }
 
     fun onNotificationPermissionResult(granted: Boolean) {
-        if (granted) {
-            MessageSyncController.startOrRestoreIfLoggedIn(appContext)
-        } else {
-            _uiState.update {
-                it.copy(chatError = appContext.getString(R.string.chat_error_notif_permission))
-            }
-        }
+        // Notifications are only used by the daily task reminder now.
     }
 
     fun onDraftMessageChange(newValue: String) {
@@ -1632,10 +1619,28 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 targetEmployeeTrack = track,
-                selectedTab = AppTab.CHAT
+                selectedTab = AppTab.INSTRUCTIONS
             )
         }
         markChatRead()
+    }
+
+    /**
+     * «تنفيذ» on a task or an automation no longer writes into a chat. It flags the task in
+     * Firestore so the assistant picks it up and executes it, and the result is written back
+     * on the same document (executionStatus / executionResult / executionCompletedAt).
+     */
+    fun requestTaskExecution(track: TaskTrack, task: TaskItem) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            val result = tasksRepository.requestExecution(user.username, task.id)
+            val message = if (result.isSuccess) {
+                "تم إرسال طلب التنفيذ"
+            } else {
+                result.exceptionOrNull()?.message ?: "تعذر إرسال طلب التنفيذ"
+            }
+            _uiState.update { it.copy(tasksSnackbarMessage = message) }
+        }
     }
 
     fun sendTaskExecutionRequest(track: TaskTrack, task: TaskItem) {
@@ -1671,7 +1676,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
         _uiState.update {
             it.copy(
-                selectedTab = AppTab.CHAT,
+                selectedTab = AppTab.INSTRUCTIONS,
                 targetEmployeeTrack = track,
                 chatError = null,
                 messages = it.messages + optimisticMessage
