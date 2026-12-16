@@ -13,6 +13,6 @@ class BootCompletedReceiver : BroadcastReceiver() {
         if (sessionStore.getSavedUsername() == null) return
 
         NotificationHelper.ensureChannels(appContext)
-        MessageSyncController.startOrRestoreIfLoggedIn(appContext)
+        ReminderScheduler.ensureScheduled(appContext)
     }
 }
