@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -74,6 +75,7 @@ import com.rhmvo.office.data.ProfileCache
 import com.rhmvo.office.model.OfficeDirectory
 import com.rhmvo.office.model.OfficeMember
 import com.rhmvo.office.model.UserProfile
+import com.rhmvo.office.notifications.ReminderScheduler
 import com.rhmvo.office.ui.components.UserAvatar
 import com.rhmvo.office.ui.theme.WhatsAppActionGreen
 import java.io.File
@@ -330,6 +332,8 @@ fun SettingsScreen(
                         testTagPrefix = "settings_assistant"
                     )
                 }
+
+                DailyReminderCard()
             }
         }
     }
@@ -486,6 +490,100 @@ private fun AvatarSettingsCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyReminderCard() {
+    val context = LocalContext.current
+    var reminderTime by remember { mutableStateOf(ReminderScheduler.getTime(context)) }
+    var showDialog by remember { mutableStateOf(false) }
+    var draftTime by remember { mutableStateOf(reminderTime) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = "وقت تذكير المهام",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = draftTime,
+                        onValueChange = {
+                            draftTime = it
+                            errorText = null
+                        },
+                        singleLine = true,
+                        label = { Text(text = "مثال: 10:00") }
+                    )
+                    if (errorText != null) {
+                        Text(
+                            text = errorText.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = draftTime.trim()
+                        if (ReminderScheduler.isValidTime(trimmed)) {
+                            reminderTime = trimmed
+                            ReminderScheduler.setTime(context, trimmed)
+                            showDialog = false
+                        } else {
+                            errorText = "اكتب الوقت بالشكل ده: 10:00"
+                        }
+                    }
+                ) {
+                    Text(text = "حفظ")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text(text = "إلغاء")
+                }
+            }
+        )
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Text(
+                text = "تذكير المهام اليومي",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "المهام اللي عليها نجمة بيتم تذكيرك بيها كل يوم الساعة " + reminderTime + " على كل الأجهزة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = {
+                    draftTime = reminderTime
+                    showDialog = true
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text(text = "تغيير وقت التذكير")
             }
         }
     }
