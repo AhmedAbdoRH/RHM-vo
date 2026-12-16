@@ -33,8 +33,15 @@ data class TaskItem(
     val order: Long = 0L,
     val createdAtMillis: Long = 0L,
     val trackId: String? = null,
-    val archived: Boolean = false
-)
+    val archived: Boolean = false,
+    // Optional automation task fields. Documents written before this existed carry none of
+    // them and read back as ordinary tasks.
+    val kind: String = TaskHelper.KIND_TASK,
+    val description: String = "",
+    val schedule: String = ""
+) {
+    val isAutomation: Boolean get() = kind == TaskHelper.KIND_AUTOMATION
+}
 
 data class TaskSeedEntry(
     val id: String,
@@ -82,6 +89,11 @@ object TaskHelper {
     const val FIELD_CREATED_AT = "createdAt"
     const val FIELD_TRACK_ID = "trackId"
     const val FIELD_ARCHIVED = "archived"
+    const val FIELD_KIND = "kind"
+    const val FIELD_DESCRIPTION = "description"
+    const val FIELD_SCHEDULE = "schedule"
+    const val KIND_TASK = "task"
+    const val KIND_AUTOMATION = "automation"
 
     fun parseFromMap(
         id: String,
@@ -95,6 +107,11 @@ object TaskHelper {
         val order = (data[FIELD_ORDER] as? Number)?.toLong() ?: 0L
         val trackId = (data[FIELD_TRACK_ID] as? String)?.trim()?.takeIf { it.isNotEmpty() }
         val archived = parseBoolean(data[FIELD_ARCHIVED], default = false)
+        // Automation fields are optional: any task without them is a normal task.
+        val kind = (data[FIELD_KIND] as? String)?.trim()?.lowercase()
+            ?.takeIf { it.isNotEmpty() } ?: KIND_TASK
+        val description = (data[FIELD_DESCRIPTION] as? String)?.trim().orEmpty()
+        val schedule = (data[FIELD_SCHEDULE] as? String)?.trim().orEmpty()
 
         return TaskItem(
             id = id,
@@ -104,7 +121,10 @@ object TaskHelper {
             order = order,
             createdAtMillis = createdAtMillis,
             trackId = trackId,
-            archived = archived
+            archived = archived,
+            kind = kind,
+            description = description,
+            schedule = schedule
         )
     }
 
@@ -375,3 +395,4 @@ object TaskTrackHelper {
         return remainingTracks to updatedTasks
     }
 }
+

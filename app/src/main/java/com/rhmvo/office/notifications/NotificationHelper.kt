@@ -149,6 +149,7 @@ object NotificationHelper {
         message: ChatMessage,
         isMention: Boolean = false
     ) {
+        if (QuietHours.isQuietNow()) return
         ensureChannels(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(

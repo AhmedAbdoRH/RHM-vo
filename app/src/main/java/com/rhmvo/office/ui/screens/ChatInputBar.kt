@@ -153,6 +153,7 @@ internal fun MessageInputBar(
     val orderedTracks = remember(tracks) {
         EmployeePersonaHelper.orderedTracks(tracks)
     }
+    val aiModeEnabled = ChatMessageMode.normalize(chatMode) == ChatMessageMode.AI
     val mentionSuggestions = remember(activeMentionQuery, profiles) {
         if (activeMentionQuery == null) {
             emptyList()
@@ -185,7 +186,7 @@ internal fun MessageInputBar(
                 .imePadding()
         ) {
             AnimatedVisibility(
-                visible = (mentionSuggestions.isNotEmpty() || employeeMentionSuggestions.isNotEmpty()) && !isRecordingVoice
+                visible = aiModeEnabled && (mentionSuggestions.isNotEmpty() || employeeMentionSuggestions.isNotEmpty()) && !isRecordingVoice
             ) {
                 MentionSuggestionsPopup(
                     suggestions = mentionSuggestions,
@@ -226,75 +227,7 @@ internal fun MessageInputBar(
                 )
             }
 
-            AnimatedVisibility(visible = targetEmployeeTrack != null && !isRecordingVoice) {
-                targetEmployeeTrack?.let { selectedTrack ->
-                    val shirtColor = remember(selectedTrack, orderedTracks) {
-                        EmployeePersonaHelper.resolveTrackColor(selectedTrack, orderedTracks)
-                    }
-                    val colorIndex = remember(selectedTrack, orderedTracks) {
-                        orderedTracks.indexOfFirst { it.id == selectedTrack.id }.coerceAtLeast(0)
-                    }
-                    val bannerTextColor = if (dark) lerp(shirtColor, Color.White, 0.56f) else shirtColor
-                    val bannerBorderColor = if (dark) {
-                        lerp(shirtColor, Color.White, 0.35f).copy(alpha = 0.65f)
-                    } else {
-                        shirtColor.copy(alpha = 0.45f)
-                    }
-                    val bannerBgColor = if (dark) {
-                        lerp(composerBg, shirtColor, 0.16f)
-                    } else {
-                        composerBg.copy(alpha = 0.97f)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = bannerBgColor,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, bannerBorderColor),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                            .testTag("target_employee_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            EmployeePersonaAvatar(
-                                shirtColor = shirtColor,
-                                hairIndex = colorIndex % 4,
-                                size = 26.dp
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.chat_target_employee_label, selectedTrack.name),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = bannerTextColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = onClearTargetEmployee,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("clear_target_employee_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.chat_clear_target_employee_cd),
-                                    tint = iconTint,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = orderedTracks.isNotEmpty() && !isRecordingVoice) {
+            AnimatedVisibility(visible = aiModeEnabled && orderedTracks.isNotEmpty() && !isRecordingVoice) {
                 EmployeePersonaSelectorStrip(
                     tracks = orderedTracks,
                     selectedTrack = targetEmployeeTrack,
@@ -463,6 +396,8 @@ internal fun MessageInputBar(
             if (isRecordingVoice) {
                 val recLevels = com.rhmvo.office.util.VoiceRecordingSignals.levels.collectAsState().value
                 val recPaused = com.rhmvo.office.util.VoiceRecordingSignals.paused.collectAsState().value
+                val draftReady = com.rhmvo.office.util.VoiceRecordingSignals.draftReady.collectAsState().value
+                val draftPlaying = com.rhmvo.office.util.VoiceRecordingSignals.draftPlaying.collectAsState().value
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -471,7 +406,7 @@ internal fun MessageInputBar(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = Color(0xFF12163B),
+                        color = Color(0xFF1F2C34),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp)
@@ -490,7 +425,7 @@ internal fun MessageInputBar(
                                 val lv = if (idx >= 0) recLevels[idx] else 0f
                                 val h = (size.height * (0.12f + 0.88f * lv.coerceIn(0f, 1f))).coerceAtMost(size.height)
                                 drawRoundRect(
-                                    color = if (recPaused) Color(0xFF6E7BED) else Color(0xFFD4F252),
+                                    color = if (recPaused) Color(0xFF8696A0) else Color(0xFF00A884),
                                     topLeft = androidx.compose.ui.geometry.Offset(i * (barW + gap), (size.height - h) / 2f),
                                     size = androidx.compose.ui.geometry.Size(barW, h),
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(barW / 2f, barW / 2f)
@@ -507,7 +442,7 @@ internal fun MessageInputBar(
                             onClick = onStopAndSendVoice,
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = Color.White,
-                                contentColor = Color(0xFF12163B)
+                                contentColor = Color(0xFF111B21)
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -520,7 +455,7 @@ internal fun MessageInputBar(
                         }
                         Surface(
                             shape = RoundedCornerShape(24.dp),
-                            color = Color(0xFF12163B),
+                            color = Color(0xFF1F2C34),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(24.dp))
                                 .clickable { com.rhmvo.office.util.VoiceRecordingSignals.onTogglePause?.invoke() }
@@ -532,7 +467,7 @@ internal fun MessageInputBar(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = if (recPaused) "متابعة" else "إيقاف مؤقت",
+                                    text = if (draftReady) { if (draftPlaying) "إيقاف الاستماع" else "استماع" } else if (recPaused) "متابعة" else "إيقاف مؤقت",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White
                                 )
@@ -540,7 +475,7 @@ internal fun MessageInputBar(
                                     text = MediaLimits.formatDurationSeconds(recordingElapsedSec),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFD4F252),
+                                    color = Color(0xFF00A884),
                                     modifier = Modifier.testTag("recording_timer")
                                 )
                             }
@@ -971,3 +906,4 @@ private fun MentionSuggestionsPopup(
         }
     }
 }
+

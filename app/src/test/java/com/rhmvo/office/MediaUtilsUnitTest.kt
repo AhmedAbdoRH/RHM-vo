@@ -104,4 +104,15 @@ class MediaUtilsUnitTest {
         val olderLabel = TimestampUtils.formatArabicDayLabel(threeDaysAgo, "اليوم", "أمس", now)
         assertTrue(olderLabel.isNotBlank() && olderLabel != "اليوم" && olderLabel != "أمس")
     }
+
+    @Test
+    fun `voice ceiling fits base64 limit and Firestore document with AAC 20 kbps`() {
+        val rawCapBytes = 650_000
+        val base64Chars = ((rawCapBytes + 2) / 3) * 4
+        assertTrue(base64Chars <= MediaLimits.MAX_AUDIO_BASE64_BYTES)
+        assertEquals(900_000, MediaLimits.MAX_AUDIO_BASE64_BYTES)
+        assertTrue(MediaLimits.MAX_AUDIO_BASE64_BYTES < MediaLimits.MAX_FIRESTORE_DOCUMENT_BYTES)
+        val maxSeconds = rawCapBytes / (20_000 / 8)
+        assertTrue(maxSeconds >= 240)
+    }
 }

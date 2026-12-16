@@ -25,6 +25,7 @@ data class AutomationItem(
     val description: String = "",
     val schedule: String = "",
     val method: String = "",
+    val ownerTrackId: String? = null,
     val status: AutomationStatus = AutomationStatus.ACTIVE,
     val enabled: Boolean = true,
     val progress: Int = 0,
@@ -45,6 +46,7 @@ object AutomationHelper {
     const val FIELD_DESCRIPTION = "description"
     const val FIELD_SCHEDULE = "schedule"
     const val FIELD_METHOD = "method"
+    const val FIELD_OWNER_TRACK = "ownerTrackId"
     const val FIELD_STATUS = "status"
     const val FIELD_ENABLED = "enabled"
     const val FIELD_PROGRESS = "progress"
@@ -101,6 +103,7 @@ object AutomationHelper {
         val description = (data[FIELD_DESCRIPTION] as? String)?.trim().orEmpty()
         val schedule = (data[FIELD_SCHEDULE] as? String)?.trim().orEmpty()
         val method = (data[FIELD_METHOD] as? String)?.trim().orEmpty()
+        val ownerTrackId = (data[FIELD_OWNER_TRACK] as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
         if (rawTitle.isEmpty() && description.isEmpty() && method.isEmpty()) {
             return null
@@ -131,6 +134,7 @@ object AutomationHelper {
             description = description,
             schedule = schedule,
             method = method,
+            ownerTrackId = ownerTrackId,
             status = status,
             enabled = enabled,
             progress = progress,

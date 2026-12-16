@@ -356,7 +356,8 @@ fun ChatScreen(
         }
     }
 
-    var hasInitialScrolled by remember { mutableStateOf(false) }
+    // rememberSaveable: rotation must not re-trigger the initial scroll or the older-page query.
+    var hasInitialScrolled by rememberSaveable { mutableStateOf(false) }
     val newestMessageId = messages.lastOrNull()?.id
     LaunchedEffect(timelineItems.size, newestMessageId) {
         if (timelineItems.isEmpty()) return@LaunchedEffect
@@ -663,7 +664,7 @@ fun ChatScreen(
                         false
                     }
                 },
-                onMicHoldRelease = onStopAndSendVoiceRecording,
+                onMicHoldRelease = { if (!com.rhmvo.office.util.VoiceRecordingSignals.draftReady.value) onStopAndSendVoiceRecording() },
                 onStopAndSendVoice = onStopAndSendVoiceRecording,
                 onCancelVoice = onCancelVoiceRecording,
                 hasBottomNavBar = hasBottomNavBar
@@ -943,3 +944,4 @@ private fun EmptyChatState(modifier: Modifier = Modifier) {
         }
     }
 }
+

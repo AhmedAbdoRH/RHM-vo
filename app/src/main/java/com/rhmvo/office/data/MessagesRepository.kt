@@ -6,6 +6,7 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.Timestamp
 import com.rhmvo.office.model.ChatMessage
 import com.rhmvo.office.model.ChatMessageMode
 import com.rhmvo.office.model.OfficeDirectory
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.Date
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
@@ -94,6 +96,15 @@ class MessagesRepository private constructor(context: Context) {
                 // Exactly ONE listener per process — do not recreate
                 return
             }
+
+            // Attach guard: rapid tab switches and preview reloads must not re-pay the
+            // initial snapshot cost (MESSAGES_LIMIT reads) within the same minute.
+            if (!forceManual &&
+                System.currentTimeMillis() - lastAttachAtMs < ATTACH_GUARD_MS
+            ) {
+                activeUsername = username
+                return
+            }
             if (!forceManual &&
                 (FirestoreBackoffTracker.isQuotaCoolingDown() || FirestoreBackoffTracker.isAutoRetryPaused())
             ) {
@@ -111,6 +122,13 @@ class MessagesRepository private constructor(context: Context) {
             initialSnapshotDelivered = false
             knownMessageIds.clear()
 
+            lastAttachAtMs = System.currentTimeMillis()
+            // Catch-up: when messages are already held, re-attaching asks only for documents
+            // newer than the newest one in memory instead of re-reading the whole window.
+            val catchUpNewestMillis = _messagesFlow.value.orEmpty()
+                .filter { it.roomId.isBlank() || it.roomId == OfficeDirectory.GROUP_ROOM_ID }
+                .maxOfOrNull { it.createdAtMillis }
+                ?.takeIf { it > 0L }
             observingJob = scope.launch {
                 val thisJob = coroutineContext[Job]
                 try {
@@ -120,9 +138,16 @@ class MessagesRepository private constructor(context: Context) {
                     // Messages query orderBy(timestamp desc).limit(50)
                     // In this Firestore database schema and security rules, the message timestamp
                     // is stored in `createdAt`.
-                    val query = firestore.collection(MESSAGES_COLLECTION)
-                        .orderBy(FIELD_TIMESTAMP, Query.Direction.DESCENDING)
-                        .limit(MESSAGES_LIMIT)
+                    val query = if (catchUpNewestMillis != null) {
+                        firestore.collection(MESSAGES_COLLECTION)
+                            .whereGreaterThan(FIELD_TIMESTAMP, Timestamp(Date(catchUpNewestMillis)))
+                            .orderBy(FIELD_TIMESTAMP, Query.Direction.ASCENDING)
+                            .limit(MESSAGES_LIMIT)
+                    } else {
+                        firestore.collection(MESSAGES_COLLECTION)
+                            .orderBy(FIELD_TIMESTAMP, Query.Direction.DESCENDING)
+                            .limit(MESSAGES_LIMIT)
+                    }
 
                     synchronized(lock) {
                         if (observingJob !== thisJob ||
@@ -166,7 +191,7 @@ class MessagesRepository private constructor(context: Context) {
                                 notifyNewExternalMessagesIfNeeded(username, parsed)
 
                                 synchronized(lock) {
-                                    if (hasOlderPages) {
+                                    if (hasOlderPages || catchUpNewestMillis != null) {
                                         _messagesFlow.value = mergeWithPrevious(parsed)
                                     } else {
                                         // Hold the cursor on the oldest message of the live window
@@ -238,7 +263,7 @@ class MessagesRepository private constructor(context: Context) {
             val firestore = OfficeFirestoreProvider.getFirestore(appContext)
             val snapshot = firestore.collection(MESSAGES_COLLECTION)
                 .orderBy(FIELD_TIMESTAMP, Query.Direction.DESCENDING)
-                .endBefore(anchor)
+                .startAfter(anchor)
                 .limit(MESSAGES_LIMIT)
                 .get()
                 .awaitResult()
@@ -473,6 +498,11 @@ class MessagesRepository private constructor(context: Context) {
         // In this project's Firestore database schema and security rules, the timestamp field is `createdAt`.
         const val FIELD_TIMESTAMP = "createdAt"
         const val MESSAGES_LIMIT = 30L
+        // Minimum gap between message-listener attaches. Each attach costs MESSAGES_LIMIT reads.
+        private const val ATTACH_GUARD_MS = 45_000L
+
+        @Volatile
+        private var lastAttachAtMs = 0L
 
         @Volatile
         private var instance: MessagesRepository? = null
@@ -500,11 +530,11 @@ object ReadReceiptsRepository {
     fun startObserving(firestore: com.google.firebase.firestore.FirebaseFirestore) {
         if (registration != null) return
         registration = firestore.collection(READS_COLLECTION)
+            .document(ChatReadState.ABOL3ZM_USERNAME)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
-                val seen = snapshot.documents
-                    .firstOrNull { it.id == ChatReadState.ABOL3ZM_USERNAME }
-                    ?.getLong(FIELD_LAST_READ_MS) ?: 0L
+                // Single-document read: 1 read per change instead of one read per member doc.
+                val seen = snapshot.getLong(FIELD_LAST_READ_MS) ?: 0L
                 ChatReadState.abol3zmSeenAtMs.value = seen
             }
     }
@@ -531,3 +561,4 @@ object ReadReceiptsRepository {
         }
     }
 }
+

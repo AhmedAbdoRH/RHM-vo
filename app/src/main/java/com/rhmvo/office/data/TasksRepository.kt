@@ -118,6 +118,12 @@ class TasksRepository private constructor(context: Context) {
     private val _errorFlow = MutableStateFlow<String?>(null)
     val errorFlow: StateFlow<String?> = _errorFlow.asStateFlow()
 
+    // Shared AI on/off flag, kept in the reserved document tasks/ai_state.
+    // Missing document means enabled, so both phones behave as before until the first toggle.
+    private val _aiEnabled = MutableStateFlow(true)
+    val aiEnabled: StateFlow<Boolean> = _aiEnabled.asStateFlow()
+    private var aiStateRegistration: ListenerRegistration? = null
+
     init {
         FirestoreBackoffTracker.addForegroundListener {
             onAppForeground()
@@ -217,10 +223,58 @@ class TasksRepository private constructor(context: Context) {
      * Starts exactly ONE snapshot listener for the tasks collection per process.
      * Subsequent calls or tab switches will NOT re-attach or re-query.
      */
+    fun startObservingAiState() {
+        synchronized(lock) {
+            if (aiStateRegistration != null) return
+            aiStateRegistration = firestore.collection(TASKS_COLLECTION)
+                .document(AI_STATE_DOC_ID)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) return@addSnapshotListener
+                    if (snapshot == null) return@addSnapshotListener
+                    if (!snapshot.exists()) {
+                        _aiEnabled.value = true
+                        return@addSnapshotListener
+                    }
+                    _aiEnabled.value = snapshot.getBoolean(FIELD_AI_ENABLED) ?: true
+                }
+        }
+    }
+
+    fun stopObservingAiState() {
+        synchronized(lock) {
+            aiStateRegistration?.remove()
+            aiStateRegistration = null
+            _aiEnabled.value = true
+        }
+    }
+
+    suspend fun setAiEnabled(username: String, enabled: Boolean): Result<Unit> = executeWrite(username) {
+        firestore.collection(TASKS_COLLECTION)
+            .document(AI_STATE_DOC_ID)
+            .set(
+                hashMapOf<String, Any>(
+                    FIELD_AI_ENABLED to enabled,
+                    FIELD_TEXT to if (enabled) "ai_on" else "ai_off",
+                    FIELD_UPDATED_AT to FieldValue.serverTimestamp(),
+                    FIELD_UPDATED_BY to username
+                )
+            )
+            .awaitResult()
+        _aiEnabled.value = enabled
+    }
+
     fun startObserving(username: String, forceManual: Boolean = false) {
         synchronized(lock) {
             if (activeUsername == username && (tasksRegistration != null || observingJob?.isActive == true)) {
                 // Exactly ONE listener per process — do not recreate
+                return
+            }
+            // Attach guard: rapid tab switches and preview reloads must not re-pay the
+            // full tasks snapshot cost (one read per task document) within the same minute.
+            if (!forceManual &&
+                System.currentTimeMillis() - lastAttachAtMs < ATTACH_GUARD_MS
+            ) {
+                activeUsername = username
                 return
             }
             if (!forceManual &&
@@ -237,6 +291,7 @@ class TasksRepository private constructor(context: Context) {
             backoffRetryJob = null
             stopObservingInternalLocked()
             activeUsername = username
+            lastAttachAtMs = System.currentTimeMillis()
 
             observingJob = repositoryScope.launch {
                 val thisJob = coroutineContext[Job]
@@ -277,7 +332,7 @@ class TasksRepository private constructor(context: Context) {
                                         FirestoreBackoffTracker.recordSuccess()
                                         _errorFlow.value = null
                                     }
-                                    val taskDocs = snapshot.documents.filterNot { it.id == TRACKS_DOC_ID }
+                                    val taskDocs = snapshot.documents.filterNot { it.id == TRACKS_DOC_ID || it.id == AI_STATE_DOC_ID }
                                     if (!isSeededLocally()) {
                                         if (taskDocs.isNotEmpty()) {
                                             markSeededLocally()
@@ -385,7 +440,10 @@ class TasksRepository private constructor(context: Context) {
         text: String,
         starred: Boolean,
         order: Long,
-        trackId: String? = null
+        trackId: String? = null,
+        description: String = "",
+        schedule: String = "",
+        kind: String = TaskHelper.KIND_TASK
     ): Result<Unit> = executeWrite(username) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return@executeWrite
@@ -400,6 +458,19 @@ class TasksRepository private constructor(context: Context) {
         val normalizedTrackId = trackId?.trim()?.takeIf { it.isNotEmpty() && it != TaskTrack.DEFAULT_ID }
         if (normalizedTrackId != null) {
             data[FIELD_TRACK_ID] = normalizedTrackId
+        }
+        // Automation fields are written only for automation tasks, so ordinary tasks keep
+        // exactly the document shape they had before.
+        if (kind == TaskHelper.KIND_AUTOMATION) {
+            data[TaskHelper.FIELD_KIND] = TaskHelper.KIND_AUTOMATION
+            val trimmedDescription = description.trim()
+            if (trimmedDescription.isNotEmpty()) {
+                data[TaskHelper.FIELD_DESCRIPTION] = trimmedDescription
+            }
+            val trimmedSchedule = schedule.trim()
+            if (trimmedSchedule.isNotEmpty()) {
+                data[TaskHelper.FIELD_SCHEDULE] = trimmedSchedule
+            }
         }
         docRef.set(data).awaitResult()
     }
@@ -556,7 +627,7 @@ class TasksRepository private constructor(context: Context) {
     }
 
     private fun parseTaskDocument(doc: DocumentSnapshot): TaskItem? {
-        if (doc.id == TRACKS_DOC_ID) return null
+        if (doc.id == TRACKS_DOC_ID || doc.id == AI_STATE_DOC_ID) return null
         val rawData = doc.data ?: return null
         val createdAtMillis = doc.getTimestamp(
             FIELD_CREATED_AT,
@@ -620,9 +691,18 @@ class TasksRepository private constructor(context: Context) {
     companion object {
         private const val TASKS_PREFS_NAME = "rhmvo_tasks_prefs"
         private const val KEY_TASKS_SEEDED = "tasks_seeded_v1"
+        // Minimum gap between tasks-listener attaches. Each attach costs one read per task doc.
+        private const val ATTACH_GUARD_MS = 45_000L
+
+        @Volatile
+        private var lastAttachAtMs = 0L
 
         const val TASKS_COLLECTION = "tasks"
         const val TRACKS_DOC_ID = "_tracks"
+        const val AI_STATE_DOC_ID = "ai_state"
+        const val FIELD_AI_ENABLED = "enabled"
+        const val FIELD_UPDATED_AT = "updatedAt"
+        const val FIELD_UPDATED_BY = "updatedBy"
         const val FIELD_TEXT = "text"
         const val FIELD_DONE = "done"
         const val FIELD_STARRED = "starred"
@@ -647,3 +727,6 @@ class TasksRepository private constructor(context: Context) {
         }
     }
 }
+
+
+

@@ -184,6 +184,7 @@ fun TasksScreen(
     onDeleteTrack: (String) -> Unit = {},
     onReorderTracks: (List<TaskTrack>) -> Unit = {},
     onAddTaskToTrack: (trackId: String, text: String, starred: Boolean) -> Unit,
+    onCreateAutomationTask: (trackId: String, title: String, description: String, schedule: String) -> Unit = { _, _, _, _ -> },
     onToggleDone: (TaskItem) -> Unit,
     onToggleStarred: (TaskItem) -> Unit,
     onEditTaskText: (taskId: String, newText: String) -> Unit,
@@ -235,6 +236,7 @@ fun TasksScreen(
         var menuExpanded by remember { mutableStateOf(false) }
         var editingTask by remember { mutableStateOf<TaskItem?>(null) }
         var showAddTrackDialog by remember { mutableStateOf(false) }
+        var showAutomationDialog by remember { mutableStateOf(false) }
         var renamingTrack by remember { mutableStateOf<TaskTrack?>(null) }
 
         editingTask?.let { target ->
@@ -257,6 +259,18 @@ fun TasksScreen(
                 onConfirm = { newName ->
                     onAddTrack(newName)
                     showAddTrackDialog = false
+                }
+            )
+        }
+
+        if (showAutomationDialog) {
+            AutomationTaskDialog(
+                tracks = tracks,
+                initialTrackId = selectedTrackId,
+                onDismiss = { showAutomationDialog = false },
+                onConfirm = { trackId, title, description, schedule ->
+                    onCreateAutomationTask(trackId, title, description, schedule)
+                    showAutomationDialog = false
                 }
             )
         }
@@ -801,7 +815,8 @@ fun TasksScreen(
                                             sortedTracks.map { it.id }.toSet()
                                         }
                                     },
-                                    onAddTrackClick = { showAddTrackDialog = true }
+                                    onAddTrackClick = { showAddTrackDialog = true },
+                                    onAddAutomationClick = { showAutomationDialog = true }
                                 )
                                 TrackStripsAccordion(
                                     tracks = sortedTracks,
@@ -1130,6 +1145,60 @@ private fun TaskRowCard(
                         .testTag("task_text_${task.id}")
                 )
 
+                if (task.isAutomation) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "أتمتة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (task.schedule.isNotBlank()) {
+                            Text(
+                                text = task.schedule,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("task_schedule_${task.id}")
+                            )
+                        }
+                    }
+                    if (task.description.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = task.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("task_description_${task.id}")
+                        )
+                    }
+                }
+
                 if (task.done) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
@@ -1350,10 +1419,198 @@ private fun OfflineTasksState(
 }
 
 @Composable
+private fun AutomationTaskDialog(
+    tracks: List<TaskTrack>,
+    initialTrackId: String,
+    onDismiss: () -> Unit,
+    onConfirm: (trackId: String, title: String, description: String, schedule: String) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var frequency by remember { mutableStateOf("يومي") }
+    var timeText by remember { mutableStateOf("") }
+    var trackId by remember { mutableStateOf(initialTrackId) }
+    val canSubmit = title.isNotBlank() && description.isNotBlank()
+    val schedule = buildString {
+        append(frequency)
+        val time = timeText.trim()
+        if (time.isNotEmpty()) {
+            append(" · ")
+            append(time)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "أتمتة جديدة",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("عنوان الأتمتة") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = SheetRowBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("automation_task_title")
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("الوصف: إيه اللي بتعمله وإمتى") },
+                    minLines = 3,
+                    maxLines = 5,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = SheetRowBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("automation_task_description")
+                )
+                Text(
+                    text = "التكرار",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("يومي", "أسبوعي", "شهري").forEach { option ->
+                        val selected = frequency == option
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else SheetRowBorder
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { frequency = option }
+                                .testTag("automation_frequency_" + option)
+                        ) {
+                            Text(
+                                text = option,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = timeText,
+                    onValueChange = { timeText = it },
+                    label = { Text("الوقت (اختياري، مثال 09:00)") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = SheetRowBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("automation_task_time")
+                )
+                if (tracks.isNotEmpty()) {
+                    Text(
+                        text = "القائمة",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item(key = "no_track") {
+                            val noneSelected = trackId.isBlank()
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (noneSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (noneSelected) MaterialTheme.colorScheme.primary else SheetRowBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { trackId = "" }
+                                    .testTag("automation_track_none")
+                            ) {
+                                Text(
+                                    text = "لا شيء",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (noneSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (noneSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        items(tracks, key = { it.id }) { track ->
+                            val selected = trackId == track.id
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else SheetRowBorder
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { trackId = track.id }
+                            ) {
+                                Text(
+                                    text = track.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = "التخزين فقط: مفيش تنفيذ مجدول لسه.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(trackId, title.trim(), description.trim(), schedule) },
+                enabled = canSubmit,
+                modifier = Modifier.testTag("automation_task_save")
+            ) {
+                Text("حفظ", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
+}
+
+@Composable
 private fun TrackStripsToolbar(
     allExpanded: Boolean,
     onToggleAll: () -> Unit,
-    onAddTrackClick: () -> Unit
+    onAddTrackClick: () -> Unit,
+    onAddAutomationClick: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -1392,6 +1649,16 @@ private fun TrackStripsToolbar(
             }
         }
         Spacer(modifier = Modifier.weight(1f))
+        IconButton(
+            onClick = onAddAutomationClick,
+            modifier = Modifier.testTag("tracks_add_automation_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "أتمتة جديدة",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        }
         IconButton(
             onClick = onAddTrackClick,
             modifier = Modifier.testTag("tracks_add_button")
@@ -1844,3 +2111,6 @@ private fun InlineTrackTaskComposer(
         }
     }
 }
+
+
+

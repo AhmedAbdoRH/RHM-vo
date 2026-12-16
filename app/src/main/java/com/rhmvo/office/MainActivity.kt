@@ -39,15 +39,15 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TrendingUp
@@ -425,6 +425,7 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                                         onDeleteTrack = viewModel::deleteTrack,
                                                         onReorderTracks = viewModel::reorderTracks,
                                                         onAddTaskToTrack = viewModel::addTaskToTrack,
+                                                        onCreateAutomationTask = viewModel::createAutomationTask,
                                                         onToggleDone = viewModel::toggleTaskDone,
                                                         onToggleStarred = viewModel::toggleTaskStarred,
                                                         onEditTaskText = viewModel::editTaskText,
@@ -503,6 +504,7 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                                     onAddTask = { track, text, starred ->
                                                         viewModel.addTaskToTrack(track.id, text, starred)
                                                     },
+                                                    onDeleteTask = viewModel::deleteTask,
                                                     onExecuteTask = { track, task ->
                                                         viewModel.sendTaskExecutionRequest(track, task)
                                                     },
@@ -608,7 +610,7 @@ private fun OfficeBottomNavigationBar(
                         val iconVector = when (tab) {
                             AppTab.TASKS -> if (isSelected) Icons.Rounded.CheckCircle else Icons.Outlined.CheckCircle
                             AppTab.CHAT -> if (isSelected) Icons.Rounded.Forum else Icons.Outlined.Forum
-                            AppTab.VIRTUAL_OFFICE -> if (isSelected) Icons.Rounded.Home else Icons.Outlined.Home
+                            AppTab.VIRTUAL_OFFICE -> if (isSelected) Icons.Rounded.Apartment else Icons.Outlined.Apartment
                             AppTab.SITES_AND_APPS -> if (isSelected) Icons.Rounded.Language else Icons.Outlined.Language
                             AppTab.TAGR_ONLINE -> if (isSelected) Icons.Rounded.Storefront else Icons.Outlined.Storefront
                             AppTab.SALES -> if (isSelected) Icons.Rounded.TrendingUp else Icons.Outlined.TrendingUp
@@ -684,3 +686,4 @@ private fun OfficeBottomNavigationBar(
         barContent()
     }
 }
+

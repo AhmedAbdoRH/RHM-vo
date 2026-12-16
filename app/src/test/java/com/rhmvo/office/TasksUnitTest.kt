@@ -7,6 +7,8 @@ import com.rhmvo.office.model.TaskSeedData
 import com.rhmvo.office.model.TaskTrack
 import com.rhmvo.office.model.TaskTrackHelper
 import com.rhmvo.office.ui.screens.EgyptOfficeLighting
+import com.rhmvo.office.ui.screens.OfficeLayoutRules
+import com.rhmvo.office.ui.screens.OfficeRoomZone
 import com.rhmvo.office.ui.screens.VirtualOfficePlanner
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -408,5 +410,59 @@ class TasksUnitTest {
         assertEquals(20f * 60f + 30f, cairoMinute, 0.001f)
         val palette = EgyptOfficeLighting.paletteForCairoTime(utcCal.timeInMillis)
         assertEquals(1f, palette.nightFactor, 0.001f)
+    }
+
+    @Test
+    fun `ahmed and aboelazm move between managers room and lounge based on open tasks`() {
+        val tracks = listOf(
+            TaskTrack(id = "sales", name = "المبيعات", order = 1L),
+            TaskTrack(id = "ops", name = "التشغيل", order = 2L)
+        )
+
+        val idleEmployees = VirtualOfficePlanner.buildEmployees(tracks, emptyList())
+        val managersIdle = OfficeLayoutRules.resolveManagers(idleEmployees)
+        assertEquals(listOf("Ahmed", "AboelAzm"), managersIdle.map { it.name })
+        assertTrue(managersIdle.all { it.zone == OfficeRoomZone.LOUNGE_ROOM })
+        managersIdle.forEach { mgr ->
+            assertTrue(mgr.seatGx > 0f && mgr.seatGx < OfficeLayoutRules.ROOM_WIDTH)
+            assertTrue(mgr.seatGy < 0f && mgr.seatGy > -OfficeLayoutRules.ROOM_DEPTH)
+        }
+
+        val activeTasks = listOf(
+            TaskItem(id = "t1", text = "مهمة مفتوحة", done = false, trackId = "sales")
+        )
+        val activeEmployees = VirtualOfficePlanner.buildEmployees(tracks, activeTasks)
+        val managersActive = OfficeLayoutRules.resolveManagers(activeEmployees)
+        assertEquals(listOf("Ahmed", "AboelAzm"), managersActive.map { it.name })
+        assertTrue(managersActive.all { it.zone == OfficeRoomZone.MANAGERS_ROOM })
+        managersActive.forEach { mgr ->
+            assertTrue(mgr.seatGx < 0f && mgr.seatGx > -OfficeLayoutRules.ROOM_DEPTH)
+            assertTrue(mgr.seatGy > 0f && mgr.seatGy < OfficeLayoutRules.ROOM_WIDTH)
+        }
+    }
+
+    @Test
+    fun `working desks never overlap upper lounge or managers partition walls`() {
+        for (workingCount in 1..9) {
+            for (tallAspect in listOf(false, true)) {
+                val desks = OfficeLayoutRules.computeWorkingDeskPositions(workingCount, tallAspect)
+                assertEquals(workingCount, desks.size)
+                desks.forEach { (gx, gy, _) ->
+                    assertTrue("Desk gx=$gx too close to gx=0 partition", gx >= OfficeLayoutRules.MIN_DESK_G)
+                    assertTrue("Desk gy=$gy too close to gy=0 partition", gy >= OfficeLayoutRules.MIN_DESK_G)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `lounge seats are strictly inside lounge bounds and distinct for employees plus managers`() {
+        val coords = (0 until 8).map { OfficeLayoutRules.seatForOccupant(it) }
+        coords.forEach { slot ->
+            assertTrue(slot.gx > 0.1f && slot.gx < OfficeLayoutRules.ROOM_WIDTH - 0.1f)
+            assertTrue(slot.gy < -0.1f && slot.gy > -OfficeLayoutRules.ROOM_DEPTH + 0.1f)
+        }
+        val uniquePairs = coords.map { "${it.gx}:${it.gy}" }.toSet()
+        assertEquals(coords.size, uniquePairs.size)
     }
 }

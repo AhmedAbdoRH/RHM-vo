@@ -48,7 +48,7 @@
     <string name="chat_error_image_too_large">حجم الصورة كبير جداً بعد الضغط (الحد الأقصى 600 كيلوبايت).</string>
     <string name="chat_error_image_send_prefix">تعذر إرسال الصورة</string>
     <string name="chat_error_audio_record">تعذر تسجيل الرسالة الصوتية. حاول مرة أخرى.</string>
-    <string name="chat_error_audio_too_large">حجم التسجيل الصوتي يتجاوز الحد المسموح به (700 كيلوبايت).</string>
+    <string name="chat_error_audio_too_large">التسجيل الصوتي أطول من الحد المسموح به. سجّل رسالة أقصر.</string>
     <string name="chat_error_audio_play">تعذر تشغيل الرسالة الصوتية.</string>
     <string name="chat_error_doc_too_large">حجم الرسالة يتجاوز الحد الأقصى المسموح به في قاعدة البيانات (1 ميجابايت).</string>
     <string name="menu_more_cd">القائمة</string>

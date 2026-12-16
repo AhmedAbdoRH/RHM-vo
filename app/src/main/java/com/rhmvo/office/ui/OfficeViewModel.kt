@@ -135,6 +135,20 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private var recordingTimerJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            tasksRepository.aiEnabled.collect { enabled ->
+                val mode = if (enabled) ChatMessageMode.AI else ChatMessageMode.DIRECT
+                val current = _uiState.value
+                if (current.chatMode != mode || (!enabled && current.targetEmployeeTrack != null)) {
+                    _uiState.update {
+                        it.copy(
+                            chatMode = mode,
+                            targetEmployeeTrack = if (enabled) it.targetEmployeeTrack else null
+                        )
+                    }
+                }
+            }
+        }
         restoreSavedSession()
     }
 
@@ -182,6 +196,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             tasksRepository.startObserving(username)
+            tasksRepository.startObservingAiState()
             launch {
                 tasksRepository.tasksSnapshotFlow.filterNotNull().collect { snapshot ->
                     if (_uiState.value.currentUser?.username != username) return@collect
@@ -278,7 +293,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val savedChatMode = sessionStore.getChatMode(member.username)
+        val savedChatMode = if (tasksRepository.aiEnabled.value) ChatMessageMode.AI else ChatMessageMode.DIRECT
         if (sessionStore.isProfileSetupDoneFor(member.username)) {
             _uiState.update {
                 it.copy(
@@ -374,7 +389,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 val existingProfile = profileResult.getOrNull()
                 val shouldShowSetup = profileResult.isSuccess && existingProfile == null
 
-                val savedChatMode = sessionStore.getChatMode(member.username)
+                val savedChatMode = if (tasksRepository.aiEnabled.value) ChatMessageMode.AI else ChatMessageMode.DIRECT
                 if (shouldShowSetup) {
                     _uiState.update {
                         it.copy(
@@ -979,6 +994,50 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Creates an automation task: title + description + recurring schedule, stored on the task
+     * document. Nothing executes it yet - the scheduled runner is not part of this pass.
+     */
+    fun createAutomationTask(
+        trackId: String,
+        title: String,
+        description: String,
+        schedule: String
+    ) {
+        val state = _uiState.value
+        val user = state.currentUser ?: return
+        val trimmedTitle = title.trim()
+        val trimmedDescription = description.trim()
+        if (trimmedTitle.isEmpty() || trimmedDescription.isEmpty()) return
+        val nextOrder = TaskHelper.nextOrderForNewTask(state.tasks)
+        val activeTrackId = trackId.takeIf { it != TaskTrack.DEFAULT_ID }
+
+        viewModelScope.launch {
+            tasksRepository.addTask(
+                username = user.username,
+                text = trimmedTitle,
+                starred = false,
+                order = nextOrder,
+                trackId = activeTrackId,
+                description = trimmedDescription,
+                schedule = schedule.trim(),
+                kind = TaskHelper.KIND_AUTOMATION
+            ).onSuccess {
+                _uiState.update { current ->
+                    current.copy(
+                        tasksSnackbarMessage = "تمت إضافة الأتمتة. التنفيذ المجدول هيتفعّل في تحديث جاي."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { current ->
+                    current.copy(
+                        tasksSnackbarMessage = err.message ?: TasksErrorFormatter.formatArabicError(err)
+                    )
+                }
+            }
+        }
+    }
+
     fun selectTrack(trackId: String) {
         _uiState.update { current ->
             val validId = if (current.tracks.any { it.id == trackId }) trackId else TaskTrack.DEFAULT_ID
@@ -1327,6 +1386,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         automationsListenerJob = null
         messagesRepository.stopObserving()
         tasksRepository.stopObserving(clearData = true)
+        tasksRepository.stopObservingAiState()
         automationsRepository.stopObserving(clearData = true)
         tasksRepository.signOut()
         stopRecordingCleanup()
@@ -1384,10 +1444,15 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleChatMode() {
         val current = _uiState.value
         val user = current.currentUser ?: return
-        val nextMode = ChatMessageMode.toggled(current.chatMode)
-        sessionStore.setChatMode(user.username, nextMode)
+        val nextEnabled = ChatMessageMode.normalize(current.chatMode) != ChatMessageMode.AI
         _uiState.update {
-            it.copy(chatMode = nextMode)
+            it.copy(
+                chatMode = if (nextEnabled) ChatMessageMode.AI else ChatMessageMode.DIRECT,
+                targetEmployeeTrack = if (nextEnabled) it.targetEmployeeTrack else null
+            )
+        }
+        viewModelScope.launch {
+            tasksRepository.setAiEnabled(user.username, nextEnabled)
         }
     }
 
@@ -1576,6 +1641,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     fun sendTaskExecutionRequest(track: TaskTrack, task: TaskItem) {
         val state = _uiState.value
         val user = state.currentUser ?: return
+        if (!tasksRepository.aiEnabled.value) return
         val text = appContext.getString(
             R.string.virtual_office_execute_message,
             track.name,
@@ -1688,14 +1754,15 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             else -> rawText
         }
 
+        val aiEnabled = tasksRepository.aiEnabled.value
         val parsedMentions = MentionParser.extractMentionedUsernames(text, profiles.value)
-        val mentions = if (activeTrackName != null || replyPersonaTrack != null) {
+        val mentions = if (aiEnabled && (activeTrackName != null || replyPersonaTrack != null)) {
             (parsedMentions + OfficeDirectory.ASSISTANT_USERNAME).distinct()
         } else {
             parsedMentions
         }
         val (replyToId, replyToSender, replyToPreview) = buildReplyFields(replyTarget)
-        val messageMode = if (targetTrack != null || replyPersonaTrack != null) {
+        val messageMode = if (aiEnabled && (targetTrack != null || replyPersonaTrack != null)) {
             ChatMessageMode.AI
         } else {
             ChatMessageMode.normalize(state.chatMode)
@@ -1794,16 +1861,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (state.isRecordingVoice || state.isSending || state.currentUser == null) return
 
+        voiceDraft = null
+        VoiceRecordingSignals.draftReady.value = false
+        VoiceRecordingSignals.draftPlaying.value = false
         val started = voiceRecorder.startRecording {
-            viewModelScope.launch {
-                stopAndSendVoiceRecording()
-                delay(1_500L)
-                _uiState.update {
-                    if (it.chatError == null) {
-                        it.copy(chatError = "وصل التسجيل لأقصى حجم مسموح، وتم إرسال ما سُجّل حتى الآن.")
-                    } else it
-                }
-            }
+            viewModelScope.launch { keepVoiceAsDraftAtLimit() }
         }
         if (!started) {
             _uiState.update {
@@ -1839,8 +1901,72 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var voiceDraft: VoiceRecordResult.Success? = null
+    private var voiceDraftPlayer: com.rhmvo.office.util.VoicePlayerManager? = null
+
+    private suspend fun keepVoiceAsDraftAtLimit() {
+        if (!_uiState.value.isRecordingVoice || voiceDraft != null) return
+        recordingTimerJob?.cancel()
+        recordingTimerJob = null
+        when (val result = voiceRecorder.stopAndEncode()) {
+            is VoiceRecordResult.Success -> {
+                voiceDraft = result
+                VoiceRecordingSignals.paused.value = true
+                VoiceRecordingSignals.draftPlaying.value = false
+                VoiceRecordingSignals.draftReady.value = true
+                _uiState.update {
+                    it.copy(
+                        recordingElapsedSec = result.durationSec,
+                        chatError = "وصل التسجيل لأقصى حجم مسموح ولم يُرسل. استمع إليه ثم أرسله أو احذفه."
+                    )
+                }
+            }
+            else -> {
+                VoiceRecordingSignals.paused.value = false
+                _uiState.update {
+                    it.copy(
+                        isRecordingVoice = false,
+                        recordingElapsedSec = 0,
+                        chatError = appContext.getString(R.string.chat_error_audio_too_large)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun toggleDraftPlayback() {
+        val draft = voiceDraft ?: return
+        val player = voiceDraftPlayer ?: com.rhmvo.office.util.VoicePlayerManager(appContext, viewModelScope).also { p ->
+            voiceDraftPlayer = p
+            viewModelScope.launch {
+                p.playbackState.collect { st ->
+                    VoiceRecordingSignals.draftPlaying.value = st.activeMessageId == "voice_draft" && st.isPlaying
+                }
+            }
+        }
+        player.togglePlayPause(
+            messageId = "voice_draft",
+            audioBase64 = draft.base64,
+            fallbackDurationSec = draft.durationSec,
+            onError = {
+                _uiState.update { it.copy(chatError = appContext.getString(R.string.chat_error_audio_play)) }
+            }
+        )
+    }
+
+    private fun clearVoiceDraft() {
+        voiceDraft = null
+        voiceDraftPlayer?.stop()
+        VoiceRecordingSignals.draftReady.value = false
+        VoiceRecordingSignals.draftPlaying.value = false
+    }
+
     fun toggleVoicePause() {
         if (!_uiState.value.isRecordingVoice) return
+        if (voiceDraft != null) {
+            toggleDraftPlayback()
+            return
+        }
         if (VoiceRecordingSignals.paused.value) {
             if (voiceRecorder.resume()) VoiceRecordingSignals.paused.value = false
         } else {
@@ -1854,12 +1980,13 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         val user = state.currentUser ?: return
         val replyTarget = state.replyingTo
         val targetTrackName = state.targetEmployeeTrack?.name
-        val messageMode = if (targetTrackName != null) {
+        val aiEnabled = tasksRepository.aiEnabled.value
+        val messageMode = if (aiEnabled && targetTrackName != null) {
             ChatMessageMode.AI
         } else {
             ChatMessageMode.normalize(state.chatMode)
         }
-        val voiceMentions = if (targetTrackName != null) {
+        val voiceMentions = if (aiEnabled && targetTrackName != null) {
             listOf(OfficeDirectory.ASSISTANT_USERNAME)
         } else {
             emptyList()
@@ -1874,6 +2001,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         recordingTimerJob?.cancel()
         recordingTimerJob = null
         VoiceRecordingSignals.paused.value = false
+        val draftToSend = voiceDraft
+        clearVoiceDraft()
         _uiState.update {
             it.copy(
                 isRecordingVoice = false,
@@ -1883,7 +2012,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch {
-            when (val result = voiceRecorder.stopAndEncode()) {
+            when (val result: VoiceRecordResult = draftToSend ?: voiceRecorder.stopAndEncode()) {
                 is VoiceRecordResult.Success -> {
                     _uiState.update { it.copy(isSending = true, chatError = null) }
                     val docId = FirestoreRepository.generateRandomId()
@@ -1958,6 +2087,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         recordingTimerJob?.cancel()
         recordingTimerJob = null
         voiceRecorder.cancelRecording()
+        clearVoiceDraft()
+        VoiceRecordingSignals.paused.value = false
         _uiState.update {
             it.copy(
                 isRecordingVoice = false,
@@ -2054,3 +2185,5 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         voiceRecorder.cancelRecording()
     }
 }
+
+

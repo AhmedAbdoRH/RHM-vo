@@ -25,6 +25,7 @@ object MessageSyncEngine {
         val sessionStore = SessionStore(appContext)
         val username = sessionStore.getSavedUsername() ?: return false
         if (!OfficeDirectory.isAllowedUsername(username)) return false
+        if (QuietHours.isQuietNow()) return false
 
         val restClient = FirebaseRestClient(sessionStore)
         val repository = FirestoreRepository(restClient)

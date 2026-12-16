@@ -43,7 +43,7 @@ object MediaLimits {
     const val URI_READ_TIMEOUT_MS = 20_000L
     const val PROFILE_PHOTO_SIZE_PX = 256
     const val MAX_PROFILE_PHOTO_BASE64_BYTES = 60 * 1024
-    const val MAX_AUDIO_BASE64_BYTES = 700 * 1024
+    const val MAX_AUDIO_BASE64_BYTES = 900_000
     const val MAX_AUDIO_DURATION_SEC = 120
     const val MAX_FIRESTORE_DOCUMENT_BYTES = 1_000_000
 

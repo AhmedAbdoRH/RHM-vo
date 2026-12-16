@@ -50,8 +50,8 @@ class VoiceRecorderManager(private val context: Context) {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioChannels(1)
                 setAudioSamplingRate(16_000)
-                setAudioEncodingBitRate(24_000)
-                setMaxFileSize(500_000L)
+                setAudioEncodingBitRate(20_000)
+                setMaxFileSize(650_000L)
                 setOutputFile(file.absolutePath)
                 setOnInfoListener { _, what, _ ->
                     if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
@@ -291,6 +291,9 @@ class VoicePlayerManager(
 object VoiceRecordingSignals {
     val levels = kotlinx.coroutines.flow.MutableStateFlow<List<Float>>(emptyList())
     val paused = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** True when the size limit stopped the recording and the audio is kept as an unsent draft. */
+    val draftReady = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val draftPlaying = kotlinx.coroutines.flow.MutableStateFlow(false)
     @Volatile
     var onTogglePause: (() -> Unit)? = null
 }

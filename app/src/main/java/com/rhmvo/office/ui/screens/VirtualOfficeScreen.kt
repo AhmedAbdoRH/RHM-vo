@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.Button
@@ -49,6 +51,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -123,6 +130,7 @@ fun VirtualOfficeScreen(
     tracks: List<TaskTrack>,
     tasks: List<TaskItem>,
     onAddTask: (TaskTrack, String, Boolean) -> Unit,
+    onDeleteTask: (String) -> Unit,
     onExecuteTask: (TaskTrack, TaskItem) -> Unit,
     onChatWithEmployee: (TaskTrack) -> Unit,
     onOpenGroupChat: () -> Unit,
@@ -131,9 +139,22 @@ fun VirtualOfficeScreen(
     val employees = remember(tracks, tasks) {
         VirtualOfficePlanner.buildEmployees(tracks, tasks)
     }
+    val automationTrackIds = remember(tasks) {
+        tasks.filter { it.isAutomation && !it.archived }
+            .mapNotNull { task -> task.trackId?.trim()?.takeIf { it.isNotEmpty() } }
+            .toSet()
+    }
     var selectedTrackId by remember { mutableStateOf<String?>(null) }
     var sentTaskId by remember { mutableStateOf<String?>(null) }
     var cairoNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val officeContext = LocalContext.current
+    val officeZoomPrefs = remember { officeContext.getSharedPreferences("office_prefs", android.content.Context.MODE_PRIVATE) }
+    var officeZoom by remember { mutableFloatStateOf(officeZoomPrefs.getFloat("office_zoom_level", 1f)) }
+    fun applyOfficeZoom(value: Float) {
+        val clamped = value.coerceIn(0.4f, 1.4f)
+        officeZoom = clamped
+        officeZoomPrefs.edit().putFloat("office_zoom_level", clamped).apply()
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -189,48 +210,60 @@ fun VirtualOfficeScreen(
             palette = lightingPalette,
             onOpenGroupChat = onOpenGroupChat
         )
-        if (employees.isEmpty()) {
+        OfficeZoomBar(zoom = officeZoom, onZoomChange = { applyOfficeZoom(it) })
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(lightingPalette.floorTileLight)
+                .clipToBounds()
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = officeZoom
+                        scaleY = officeZoom
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
+                    }
             ) {
-                OfficeRoom(
-                    employees = emptyList(),
-                    phase = phase,
-                    palette = lightingPalette,
-                    onEmployeeClick = {},
-                    modifier = Modifier.fillMaxSize()
-                )
-                Surface(
-                    color = lightingPalette.emptyCardBg,
-                    shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp)
-                ) {
-                    Text(
-                        text = "لا توجد مسارات بعد. أضف مساراً من تبويب المهام ليظهر له موظف هنا.",
-                        fontSize = 13.sp,
-                        color = lightingPalette.headerTitle,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                if (employees.isEmpty()) {
+                    OfficeRoom(
+                        employees = emptyList(),
+                        phase = phase,
+                        palette = lightingPalette,
+                        onEmployeeClick = {},
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        color = lightingPalette.emptyCardBg,
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp)
+                    ) {
+                        Text(
+                            text = "لا توجد مسارات بعد. أضف مساراً من تبويب المهام ليظهر له موظف هنا.",
+                            fontSize = 13.sp,
+                            color = lightingPalette.headerTitle,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                        )
+                    }
+                } else {
+                    OfficeRoom(
+                        employees = employees,
+                        phase = phase,
+                        palette = lightingPalette,
+                        automationTrackIds = automationTrackIds,
+                        onEmployeeClick = { employee ->
+                            sentTaskId = null
+                            selectedTrackId = employee.track.id
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
-        } else {
-            OfficeRoom(
-                employees = employees,
-                phase = phase,
-                palette = lightingPalette,
-                onEmployeeClick = { employee ->
-                    sentTaskId = null
-                    selectedTrackId = employee.track.id
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
         }
     }
 
@@ -243,6 +276,7 @@ fun VirtualOfficeScreen(
             onAddTask = { text, starred ->
                 onAddTask(selectedEmployee.track, text, starred)
             },
+            onDeleteTask = onDeleteTask,
             onChatWithEmployee = {
                 val track = selectedEmployee.track
                 selectedTrackId = null
@@ -254,6 +288,58 @@ fun VirtualOfficeScreen(
                 selectedTrackId = null
             }
         )
+    }
+}
+
+@Composable
+private fun OfficeZoomBar(
+    zoom: Float,
+    onZoomChange: (Float) -> Unit
+) {
+    val zoomLevels = listOf(0.4f, 0.6f, 0.8f, 1.0f, 1.2f, 1.4f)
+    val currentZoomIndex = zoomLevels.indices.minByOrNull { kotlin.math.abs(zoomLevels[it] - zoom) } ?: 3
+    fun stepZoom(delta: Int) {
+        val newIndex = (currentZoomIndex + delta).coerceIn(0, zoomLevels.size - 1)
+        onZoomChange(zoomLevels[newIndex])
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "حجم المكتب",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(2.dp))
+        zoomLevels.forEach { level ->
+            val selected = kotlin.math.abs(zoom - level) < 0.01f
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .clickable { onZoomChange(level) }
+                    .testTag("office_zoom_" + (level * 100).toInt())
+            ) {
+                Text(
+                    text = (level * 100).toInt().toString() + "%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        IconButton(modifier = Modifier.height(28.dp).width(28.dp), onClick = { stepZoom(-1) }) {
+            Text(text = "−", style = MaterialTheme.typography.titleMedium)
+        }
+        IconButton(modifier = Modifier.height(28.dp).width(28.dp), onClick = { stepZoom(1) }) {
+            Text(text = "+", style = MaterialTheme.typography.titleMedium)
+        }
     }
 }
 
@@ -275,22 +361,22 @@ private fun VirtualOfficeHeader(
                 .statusBarsPadding()
                 .fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Text(
                     text = "RHM Digital Solutions",
-                    fontSize = 16.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.headerTitle
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = "لكل مسار موظف يعرف مهامه. اضغط على المكتب لعرض المهام وطلب تنفيذها.",
-                    fontSize = 11.sp,
+                    fontSize = 9.sp,
                     color = palette.headerSubtitle
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OfficeCounterChip(text = "$employeesCount موظف", palette = palette)
@@ -317,10 +403,10 @@ private fun OfficeCounterChip(
     ) {
         Text(
             text = text,
-            fontSize = 10.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             color = palette.chipText,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }
@@ -336,10 +422,10 @@ private fun OfficeChatEntry(onClick: () -> Unit) {
     ) {
         Text(
             text = stringResource(R.string.virtual_office_open_group_chat),
-            fontSize = 10.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             color = Color.White,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -352,6 +438,7 @@ private fun TrackEmployeeSheet(
     sentTaskId: String?,
     onDismiss: () -> Unit,
     onAddTask: (String, Boolean) -> Unit,
+    onDeleteTask: (String) -> Unit,
     onChatWithEmployee: () -> Unit,
     onExecute: (TaskItem) -> Unit
 ) {
@@ -498,9 +585,26 @@ private fun TrackEmployeeSheet(
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
                                 onClick = { onExecute(task) },
-                                modifier = Modifier.testTag("virtual_office_execute_${task.id}")
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .testTag("virtual_office_execute_${task.id}")
                             ) {
-                                Text(text = "تنفيذ", fontSize = 12.sp)
+                                Text(text = "تنفيذ", fontSize = 11.sp)
+                            }
+                            IconButton(
+                                onClick = { onDeleteTask(task.id) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("virtual_office_delete_${task.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = stringResource(R.string.tasks_delete_cd),
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
