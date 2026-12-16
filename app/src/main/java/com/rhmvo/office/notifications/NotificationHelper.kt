@@ -27,8 +27,10 @@ object NotificationHelper {
     const val CHANNEL_SYNC_STATUS = "rhmvo_sync_status"
     const val CHANNEL_NEW_MESSAGES = "rhmvo_new_messages"
     const val CHANNEL_MENTIONS = "rhmvo_mentions"
+    const val CHANNEL_TASK_REMINDERS = "rhmvo_task_reminders"
     const val SYNC_NOTIFICATION_ID = 100
     const val GROUP_CHAT_NOTIFICATION_ID = 2001
+    const val TASK_REMINDER_NOTIFICATION_ID = 3001
     internal const val ALERT_COOLDOWN_MS = 10_000L
     private const val MAX_INBOX_LINES = 5
 
@@ -125,9 +127,53 @@ object NotificationHelper {
             setShowBadge(true)
         }
 
+        val taskRemindersChannel = NotificationChannel(
+            CHANNEL_TASK_REMINDERS,
+            "تذكير المهام اليومي",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "تذكير يومي بالمهام المعلّمة بنجمة"
+            enableVibration(true)
+        }
+
         manager.createNotificationChannel(syncChannel)
         manager.createNotificationChannel(messagesChannel)
         manager.createNotificationChannel(mentionsChannel)
+        manager.createNotificationChannel(taskRemindersChannel)
+    }
+
+    /**
+     * One daily notification listing the starred tasks. Sent from ReminderWorker at the
+     * reminder time configured on this device (10:00 by default).
+     */
+    fun notifyTaskReminder(context: Context, taskLines: List<String>) {
+        if (taskLines.isEmpty()) return
+        ensureChannels(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val tapIntent = buildOpenGroupPendingIntent(context)
+        val bigText = taskLines.joinToString("\n") { "• $it" }
+        val builder = NotificationCompat.Builder(context, CHANNEL_TASK_REMINDERS)
+            .setSmallIcon(R.drawable.ic_stat_rhm_vo)
+            .setContentTitle("تذكير المهام اليومي")
+            .setContentText(taskLines.first())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+        if (taskLines.size > 1) {
+            builder.setSubText(taskLines.size.toString() + " مهام")
+        }
+        if (tapIntent != null) {
+            builder.setContentIntent(tapIntent)
+        }
+        NotificationManagerCompat.from(context)
+            .notify(TASK_REMINDER_NOTIFICATION_ID, builder.build())
     }
 
     fun buildForegroundSyncNotification(context: Context): Notification {
