@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import com.rhmvo.office.model.TaskHelper
 import com.rhmvo.office.model.TaskItem
 import com.rhmvo.office.model.TaskSeedData
@@ -509,6 +510,25 @@ class TasksRepository private constructor(context: Context) {
             .awaitResult()
     }
 
+    /**
+     * Marks a task (or automation) as requested for execution. The assistant watches this
+     * field, executes the task, and writes executionStatus/executionResult back.
+     */
+    suspend fun requestExecution(
+        username: String,
+        taskId: String
+    ): Result<Unit> = executeWrite(username) {
+        val updates = hashMapOf<String, Any>(
+            FIELD_EXECUTION_REQUESTED_AT to FieldValue.serverTimestamp(),
+            FIELD_EXECUTION_STATUS to EXECUTION_STATUS_PENDING,
+            FIELD_EXECUTION_REQUESTED_BY to username
+        )
+        firestore.collection(TASKS_COLLECTION)
+            .document(taskId)
+            .set(updates, SetOptions.merge())
+            .awaitResult()
+    }
+
     suspend fun updateTaskText(
         username: String,
         taskId: String,
@@ -698,6 +718,10 @@ class TasksRepository private constructor(context: Context) {
         private var lastAttachAtMs = 0L
 
         const val TASKS_COLLECTION = "tasks"
+        const val FIELD_EXECUTION_REQUESTED_AT = "executionRequestedAt"
+        const val FIELD_EXECUTION_STATUS = "executionStatus"
+        const val FIELD_EXECUTION_REQUESTED_BY = "executionRequestedBy"
+        const val EXECUTION_STATUS_PENDING = "pending"
         const val TRACKS_DOC_ID = "_tracks"
         const val AI_STATE_DOC_ID = "ai_state"
         const val FIELD_AI_ENABLED = "enabled"
