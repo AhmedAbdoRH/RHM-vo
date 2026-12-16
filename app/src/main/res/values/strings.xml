@@ -104,6 +104,7 @@
     <string name="chat_voice_placeholder_with_dur_label">رسالة صوتية (%1$s) - انقر للتشغيل</string>
     <string name="tab_tasks">المهام</string>
     <string name="tab_group_chat">الدردشة الجماعية</string>
+    <string name="tab_instructions">التعليمات</string>
     <string name="tasks_title">المهام</string>
     <string name="tasks_summary">%1$d متبقية • %2$d إجمالي</string>
     <string name="tasks_input_hint">مهمة عامة جديدة...</string>
