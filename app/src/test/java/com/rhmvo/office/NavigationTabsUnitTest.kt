@@ -18,7 +18,7 @@ class NavigationTabsUnitTest {
         // Index 0..6 flows right-to-left in RTL; reversed is left-to-right on screen
         assertEquals(
             listOf(
-                AppTab.CHAT,
+                AppTab.INSTRUCTIONS,
                 AppTab.TASKS,
                 AppTab.VIRTUAL_OFFICE,
                 AppTab.TAGR_ONLINE,
@@ -45,7 +45,7 @@ class NavigationTabsUnitTest {
                 AppTab.TAGR_ONLINE,
                 AppTab.VIRTUAL_OFFICE,
                 AppTab.TASKS,
-                AppTab.CHAT
+                AppTab.INSTRUCTIONS
             ),
             tabs.reversed()
         )
@@ -54,7 +54,7 @@ class NavigationTabsUnitTest {
 
     @Test
     fun `web tabs expose exact configured https urls and native tabs have null url`() {
-        assertNull(AppTab.CHAT.url)
+        assertNull(AppTab.INSTRUCTIONS.url)
         assertNull(AppTab.TASKS.url)
         assertNull(AppTab.VIRTUAL_OFFICE.url)
         assertEquals("https://rh-net.rehlathadaf.workers.dev/", AppTab.SITES_AND_APPS.url)
