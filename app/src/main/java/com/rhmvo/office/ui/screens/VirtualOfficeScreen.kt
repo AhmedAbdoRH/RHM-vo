@@ -384,7 +384,6 @@ private fun VirtualOfficeHeader(
                     OfficeCounterChip(text = "$openTasksCount مهمة", palette = palette)
                     OfficeCounterChip(text = "$idleCount استراحة", palette = palette)
                     Spacer(modifier = Modifier.weight(1f))
-                    OfficeChatEntry(onClick = onOpenGroupChat)
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = palette.headerBorder)
@@ -493,19 +492,6 @@ private fun TrackEmployeeSheet(
                 }
             }
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = onChatWithEmployee,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("virtual_office_chat_with_${employee.track.id}")
-            ) {
-                Text(
-                    text = stringResource(R.string.virtual_office_chat_with_employee),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
