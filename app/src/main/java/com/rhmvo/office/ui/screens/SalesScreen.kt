@@ -18,6 +18,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -270,12 +279,35 @@ fun SalesScreen(currentUser: OfficeMember) {
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
-            Text(
-                text = "أهم العملاء",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "أهم العملاء",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isLoading && clients.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = clients.size.toString(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             if (errorMessage != null) {
                 Surface(
@@ -318,161 +350,35 @@ fun SalesScreen(currentUser: OfficeMember) {
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(clients, key = { it.id }) { client ->
-                            val isExpanded = client.id in expandedIds
-                            val detailCount = client.needs.size + client.notes.size +
-                                client.concerns.size + client.whatsapps.size
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.surface
-                                )
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = client.name,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                if (client.company.isNotBlank()) {
-                                                    Text(
-                                                        text = " — " + client.company,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
-                                            if (client.website.isNotBlank()) {
-                                                Text(
-                                                    text = client.website,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                        // The five-part control row, as on the web card.
-                                        IconButton(
-                                            onClick = { persist(clients.filterNot { it.id == client.id }) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Delete,
-                                                contentDescription = "حذف",
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { openEditor(client) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = "تعديل",
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                val clipboard = context.getSystemService(
-                                                    ClipboardManager::class.java
-                                                )
-                                                clipboard?.setPrimaryClip(
-                                                    ClipData.newPlainText(
-                                                        "client",
-                                                        buildClientCopyText(client)
-                                                    )
-                                                )
-                                                Toast.makeText(
-                                                    context,
-                                                    "تم نسخ بيانات العميل",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            },
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .testTag("sales_copy_" + client.id)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ContentCopy,
-                                                contentDescription = "نسخ المحتوى",
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { move(client, -1) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ArrowForward,
-                                                contentDescription = "تحريك لليمين",
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { move(client, 1) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ArrowBack,
-                                                contentDescription = "تحريك لليسار",
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(
-                                                onClick = {
-                                                    expandedIds = if (isExpanded) {
-                                                        expandedIds - client.id
-                                                    } else {
-                                                        expandedIds + client.id
-                                                    }
-                                                },
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .testTag("sales_expand_" + client.id)
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isExpanded) {
-                                                        Icons.Rounded.KeyboardArrowUp
-                                                    } else {
-                                                        Icons.Rounded.KeyboardArrowDown
-                                                    },
-                                                    contentDescription = if (isExpanded) "طي" else "فتح التفاصيل",
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = detailCount.toString() + "+",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
+                            val index = clients.indexOfFirst { it.id == client.id }
+                            SalesClientCard(
+                                client = client,
+                                isExpanded = client.id in expandedIds,
+                                canMoveUp = index > 0,
+                                canMoveDown = index >= 0 && index < clients.lastIndex,
+                                onToggle = {
+                                    expandedIds = if (client.id in expandedIds) {
+                                        expandedIds - client.id
+                                    } else {
+                                        expandedIds + client.id
                                     }
-
-                                    if (isExpanded) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        HorizontalDivider()
-                                        SalesSection(title = "الاحتياجات", items = client.needs)
-                                        SalesSection(title = "معلومات", items = client.notes)
-                                        SalesSection(title = "المخاوف", items = client.concerns)
-                                        if (client.whatsapps.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = "واتساب",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = client.whatsapps.joinToString(" · "),
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                                },
+                                onDelete = { persist(clients.filterNot { it.id == client.id }) },
+                                onEdit = { openEditor(client) },
+                                onCopy = {
+                                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("client", buildClientCopyText(client))
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        "تم نسخ بيانات العميل",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onMoveUp = { move(client, -1) },
+                                onMoveDown = { move(client, 1) }
+                            )
                         }
                     }
                 }
@@ -481,22 +387,256 @@ fun SalesScreen(currentUser: OfficeMember) {
     }
 }
 
+/**
+ * One client card, built so neither half can squeeze the other: the header carries identity
+ * only (initial, name, company, website) and the arrow with the detail count; the five controls
+ * get a row of their own, evenly weighted, so a long Arabic name wraps instead of crushing them.
+ */
+@Composable
+private fun SalesClientCard(
+    client: SalesClient,
+    isExpanded: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+    onEdit: () -> Unit,
+    onCopy: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit
+) {
+    val detailCount = client.needs.size + client.notes.size +
+        client.concerns.size + client.whatsapps.size
+    val initial = client.name.trim().firstOrNull()?.toString() ?: "؟"
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = initial,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = client.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 19.sp
+                    )
+                    if (client.company.isNotBlank()) {
+                        Text(
+                            text = client.company,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    if (client.website.isNotBlank()) {
+                        Text(
+                            text = client.website,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onToggle)
+                        .background(
+                            if (isExpanded) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        )
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                        .testTag("sales_expand_" + client.id),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = detailCount.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isExpanded) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Icon(
+                        imageVector = if (isExpanded) {
+                            Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = if (isExpanded) "طي" else "فتح التفاصيل",
+                        tint = if (isExpanded) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (isExpanded) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SalesSection(title = "الاحتياجات", items = client.needs)
+                    SalesSection(title = "معلومات", items = client.notes)
+                    SalesSection(title = "المخاوف", items = client.concerns)
+                    if (client.whatsapps.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "واتساب",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = client.whatsapps.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SalesControl(
+                    icon = Icons.Rounded.Delete,
+                    label = "حذف",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                    onClick = onDelete
+                )
+                SalesControl(
+                    icon = Icons.Rounded.Edit,
+                    label = "تعديل",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    onClick = onEdit
+                )
+                SalesControl(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "نسخ المحتوى",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("sales_copy_" + client.id),
+                    onClick = onCopy
+                )
+                SalesControl(
+                    icon = Icons.Rounded.ArrowForward,
+                    label = "تحريك لليمين",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    enabled = canMoveUp,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMoveUp
+                )
+                SalesControl(
+                    icon = Icons.Rounded.ArrowBack,
+                    label = "تحريك لليسار",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    enabled = canMoveDown,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMoveDown
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SalesControl(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(36.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
 @Composable
 private fun SalesSection(title: String, items: List<String>) {
     if (items.isEmpty()) return
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(10.dp))
     Text(
         text = title,
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary
     )
+    Spacer(modifier = Modifier.height(2.dp))
     items.forEach { item ->
-        Text(
-            text = "• $item",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Row(modifier = Modifier.padding(vertical = 1.dp)) {
+            Text(
+                text = "•",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = item,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp
+            )
+        }
     }
 }
 
