@@ -1,5 +1,9 @@
 package com.rhmvo.office.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -369,6 +374,33 @@ fun SalesScreen(currentUser: OfficeMember) {
                                             )
                                         }
                                         IconButton(
+                                            onClick = {
+                                                val clipboard = context.getSystemService(
+                                                    ClipboardManager::class.java
+                                                )
+                                                clipboard?.setPrimaryClip(
+                                                    ClipData.newPlainText(
+                                                        "client",
+                                                        buildClientCopyText(client)
+                                                    )
+                                                )
+                                                Toast.makeText(
+                                                    context,
+                                                    "تم نسخ بيانات العميل",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .testTag("sales_copy_" + client.id)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "نسخ المحتوى",
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
                                             onClick = { move(client, -1) },
                                             modifier = Modifier.size(34.dp)
                                         ) {
@@ -466,4 +498,26 @@ private fun SalesSection(title: String, items: List<String>) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+/**
+ * One client's card as WhatsApp-ready text, the same idea as the old sales page's copy button.
+ */
+private fun buildClientCopyText(client: SalesClient): String {
+    val builder = StringBuilder()
+    builder.append(client.name.trim())
+    if (client.company.isNotBlank()) builder.append(" — ").append(client.company.trim())
+    if (client.website.isNotBlank()) builder.append("\nالموقع: ").append(client.website.trim())
+    if (client.whatsapps.isNotEmpty()) {
+        builder.append("\nواتساب: ").append(client.whatsapps.joinToString(" · "))
+    }
+    fun section(title: String, items: List<String>) {
+        if (items.isEmpty()) return
+        builder.append("\n\n").append(title).append(":")
+        items.forEach { builder.append("\n• ").append(it) }
+    }
+    section("الاحتياجات", client.needs)
+    section("معلومات", client.notes)
+    section("المخاوف", client.concerns)
+    return builder.toString()
 }
