@@ -41,7 +41,12 @@ data class TaskItem(
     val schedule: String = "",
     // Which half of the office owns this task/automation. Null on documents written before
     // units existed; OfficeUnitHelper resolves those from their path.
-    val unitId: String? = null
+    val unitId: String? = null,
+    // Execution state the assistant writes back on the same document when «تنفيذ» is pressed.
+    val executionStatus: String = "",
+    val executionResult: String = "",
+    val executionRequestedAtMillis: Long = 0L,
+    val executionCompletedAtMillis: Long = 0L
 ) {
     val isAutomation: Boolean get() = kind == TaskHelper.KIND_AUTOMATION
 }
@@ -95,6 +100,10 @@ object TaskHelper {
     const val FIELD_KIND = "kind"
     const val FIELD_DESCRIPTION = "description"
     const val FIELD_SCHEDULE = "schedule"
+    const val FIELD_EXECUTION_STATUS = "executionStatus"
+    const val FIELD_EXECUTION_RESULT = "executionResult"
+    const val FIELD_EXECUTION_REQUESTED_AT = "executionRequestedAt"
+    const val FIELD_EXECUTION_COMPLETED_AT = "executionCompletedAt"
     const val KIND_TASK = "task"
     const val KIND_AUTOMATION = "automation"
 
@@ -118,6 +127,10 @@ object TaskHelper {
         val unitId = (data[OfficeUnitHelper.FIELD_UNIT_ID] as? String)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+        val executionStatus = (data[FIELD_EXECUTION_STATUS] as? String)?.trim().orEmpty()
+        val executionResult = (data[FIELD_EXECUTION_RESULT] as? String)?.trim().orEmpty()
+        val executionRequestedAt = parseMillis(data[FIELD_EXECUTION_REQUESTED_AT])
+        val executionCompletedAt = parseMillis(data[FIELD_EXECUTION_COMPLETED_AT])
 
         return TaskItem(
             id = id,
@@ -131,8 +144,20 @@ object TaskHelper {
             kind = kind,
             description = description,
             schedule = schedule,
-            unitId = unitId
+            unitId = unitId,
+            executionStatus = executionStatus,
+            executionResult = executionResult,
+            executionRequestedAtMillis = executionRequestedAt,
+            executionCompletedAtMillis = executionCompletedAt
         )
+    }
+
+    /** Firestore hands back a Timestamp, a number or an ISO string depending on who wrote it. */
+    private fun parseMillis(raw: Any?): Long = when (raw) {
+        is Number -> raw.toLong()
+        is String -> com.rhmvo.office.util.TimestampUtils.parseIsoToMillis(raw)
+        is com.google.firebase.Timestamp -> raw.toDate().time
+        else -> 0L
     }
 
     private fun parseBoolean(raw: Any?, default: Boolean): Boolean {
