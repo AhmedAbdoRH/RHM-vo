@@ -19,8 +19,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -59,7 +63,8 @@ import kotlinx.coroutines.launch
 
 /**
  * «المبيعات» — the sales page, native inside the app instead of the old web tab.
- * Same fields the web page carried: client name, company, website, needs, notes, WhatsApp numbers.
+ * Same fields the web page carried: client name, company, website, needs, notes, concerns and
+ * WhatsApp numbers, with the same five-part control row and the arrow that opens the detail.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +75,7 @@ fun SalesScreen(currentUser: OfficeMember) {
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var clients by remember { mutableStateOf<List<SalesClient>>(emptyList()) }
+    var expandedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var editing by remember { mutableStateOf<SalesClient?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var draftName by remember { mutableStateOf("") }
@@ -77,6 +83,7 @@ fun SalesScreen(currentUser: OfficeMember) {
     var draftWebsite by remember { mutableStateOf("") }
     var draftNeeds by remember { mutableStateOf("") }
     var draftNotes by remember { mutableStateOf("") }
+    var draftConcerns by remember { mutableStateOf("") }
     var draftWhatsapps by remember { mutableStateOf("") }
 
     fun openEditor(client: SalesClient?) {
@@ -85,7 +92,8 @@ fun SalesScreen(currentUser: OfficeMember) {
         draftCompany = client?.company.orEmpty()
         draftWebsite = client?.website.orEmpty()
         draftNeeds = client?.needs?.joinToString("\n").orEmpty()
-        draftNotes = client?.notes.orEmpty()
+        draftNotes = client?.notes?.joinToString("\n").orEmpty()
+        draftConcerns = client?.concerns?.joinToString("\n").orEmpty()
         draftWhatsapps = client?.whatsapps?.joinToString("\n").orEmpty()
         showEditor = true
     }
@@ -100,6 +108,16 @@ fun SalesScreen(currentUser: OfficeMember) {
                     ?: "تعذر حفظ بيانات العملاء."
             }
         }
+    }
+
+    fun move(client: SalesClient, offset: Int) {
+        val index = clients.indexOfFirst { it.id == client.id }
+        val target = index + offset
+        if (index < 0 || target < 0 || target >= clients.size) return
+        val mutable = clients.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        persist(mutable)
     }
 
     LaunchedEffect(currentUser.username) {
@@ -157,8 +175,14 @@ fun SalesScreen(currentUser: OfficeMember) {
                     OutlinedTextField(
                         value = draftNotes,
                         onValueChange = { draftNotes = it },
-                        label = { Text(text = "معلومات") },
-                        maxLines = 4
+                        label = { Text(text = "معلومات (كل بند في سطر)") },
+                        maxLines = 5
+                    )
+                    OutlinedTextField(
+                        value = draftConcerns,
+                        onValueChange = { draftConcerns = it },
+                        label = { Text(text = "المخاوف (كل بند في سطر)") },
+                        maxLines = 3
                     )
                 }
             },
@@ -167,17 +191,16 @@ fun SalesScreen(currentUser: OfficeMember) {
                     onClick = {
                         val name = draftName.trim()
                         if (name.isEmpty()) return@TextButton
+                        fun lines(value: String) = value.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
                         val client = SalesClient(
                             id = editing?.id ?: SalesClientsRepository.newId(),
                             name = name,
                             company = draftCompany.trim(),
                             website = draftWebsite.trim(),
-                            needs = draftNeeds.split("\n").map { it.trim() }.filter { it.isNotEmpty() },
-                            notes = draftNotes.trim(),
-                            whatsapps = draftWhatsapps
-                                .split("\n", ",")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
+                            needs = lines(draftNeeds),
+                            notes = lines(draftNotes),
+                            concerns = lines(draftConcerns),
+                            whatsapps = lines(draftWhatsapps)
                         )
                         val next = if (editing == null) {
                             clients + client
@@ -290,94 +313,131 @@ fun SalesScreen(currentUser: OfficeMember) {
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(clients, key = { it.id }) { client ->
+                            val isExpanded = client.id in expandedIds
+                            val detailCount = client.needs.size + client.notes.size +
+                                client.concerns.size + client.whatsapps.size
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surface
                                 )
                             ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = client.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            if (client.company.isNotBlank()) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = client.company,
+                                                    text = client.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (client.company.isNotBlank()) {
+                                                    Text(
+                                                        text = " — " + client.company,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            if (client.website.isNotBlank()) {
+                                                Text(
+                                                    text = client.website,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
                                             }
                                         }
-                                        IconButton(onClick = { openEditor(client) }) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = "تعديل",
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
+                                        // The five-part control row, as on the web card.
                                         IconButton(
-                                            onClick = {
-                                                persist(clients.filterNot { it.id == client.id })
-                                            }
+                                            onClick = { persist(clients.filterNot { it.id == client.id }) },
+                                            modifier = Modifier.size(34.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Delete,
                                                 contentDescription = "حذف",
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { openEditor(client) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "تعديل",
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { move(client, -1) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowForward,
+                                                contentDescription = "تحريك لليمين",
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { move(client, 1) },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowBack,
+                                                contentDescription = "تحريك لليسار",
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = {
+                                                    expandedIds = if (isExpanded) {
+                                                        expandedIds - client.id
+                                                    } else {
+                                                        expandedIds + client.id
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .testTag("sales_expand_" + client.id)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isExpanded) {
+                                                        Icons.Rounded.KeyboardArrowUp
+                                                    } else {
+                                                        Icons.Rounded.KeyboardArrowDown
+                                                    },
+                                                    contentDescription = if (isExpanded) "طي" else "فتح التفاصيل",
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = detailCount.toString() + "+",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
 
-                                    if (client.website.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = client.website,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-
-                                    if (client.whatsapps.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "واتساب: " + client.whatsapps.joinToString(" · "),
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-
-                                    if (client.needs.isNotEmpty()) {
+                                    if (isExpanded) {
                                         Spacer(modifier = Modifier.height(8.dp))
                                         HorizontalDivider()
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = "الاحتياجات",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        client.needs.forEach { need ->
+                                        SalesSection(title = "الاحتياجات", items = client.needs)
+                                        SalesSection(title = "معلومات", items = client.notes)
+                                        SalesSection(title = "المخاوف", items = client.concerns)
+                                        if (client.whatsapps.isNotEmpty()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
                                             Text(
-                                                text = "• $need",
+                                                text = "واتساب",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = client.whatsapps.joinToString(" · "),
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                         }
-                                    }
-
-                                    if (client.notes.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = "معلومات",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = client.notes,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }
@@ -386,5 +446,24 @@ fun SalesScreen(currentUser: OfficeMember) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SalesSection(title: String, items: List<String>) {
+    if (items.isEmpty()) return
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary
+    )
+    items.forEach { item ->
+        Text(
+            text = "• $item",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
