@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import com.rhmvo.office.model.OfficeUnitHelper
 import com.rhmvo.office.model.TaskHelper
 import com.rhmvo.office.model.TaskItem
 import com.rhmvo.office.model.TaskSeedData
@@ -444,7 +445,8 @@ class TasksRepository private constructor(context: Context) {
         trackId: String? = null,
         description: String = "",
         schedule: String = "",
-        kind: String = TaskHelper.KIND_TASK
+        kind: String = TaskHelper.KIND_TASK,
+        unitId: String? = null
     ): Result<Unit> = executeWrite(username) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return@executeWrite
@@ -456,6 +458,11 @@ class TasksRepository private constructor(context: Context) {
             FIELD_ORDER to order,
             FIELD_CREATED_AT to FieldValue.serverTimestamp()
         )
+        // Every task and automation carries the half of the office that owns it, so routing
+        // never depends on the task text.
+        val resolvedUnitId = OfficeUnitHelper.resolveUnitId(unitId, trackName = null)
+        data[OfficeUnitHelper.FIELD_UNIT_ID] = resolvedUnitId
+        data[OfficeUnitHelper.FIELD_UNIT_CHANNEL] = OfficeUnitHelper.channelFor(resolvedUnitId)
         val normalizedTrackId = trackId?.trim()?.takeIf { it.isNotEmpty() && it != TaskTrack.DEFAULT_ID }
         if (normalizedTrackId != null) {
             data[FIELD_TRACK_ID] = normalizedTrackId
