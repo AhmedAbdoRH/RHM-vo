@@ -94,6 +94,7 @@ import com.rhmvo.office.ui.OfficeViewModel
 import com.rhmvo.office.ui.screens.InstructionsScreen
 import com.rhmvo.office.ui.screens.LoginScreen
 import com.rhmvo.office.ui.screens.ProfileScreen
+import com.rhmvo.office.ui.screens.SalesScreen
 import com.rhmvo.office.ui.screens.SettingsScreen
 import com.rhmvo.office.ui.screens.TasksArchiveScreen
 import com.rhmvo.office.ui.screens.TasksScreen
@@ -498,19 +499,7 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                             }
 
                                                 AppTab.SALES -> {
-                                                    val webView = webViews.getOrPut(AppTab.SALES) {
-                                                        createConfiguredWebView(
-                                                            context = context,
-                                                            initialUrl = AppTab.SALES.url.orEmpty()
-                                                        )
-                                                    }
-                                                    WebTabScreen(
-                                                        url = AppTab.SALES.url.orEmpty(),
-                                                        tabTitle = stringResource(R.string.tab_sales),
-                                                        isVisible = uiState.selectedTab == AppTab.SALES,
-                                                        testTagPrefix = "sales_tab",
-                                                        webView = webView
-                                                    )
+                                                    SalesScreen(currentUser = user)
                                                 }
                                             }
                                         }
