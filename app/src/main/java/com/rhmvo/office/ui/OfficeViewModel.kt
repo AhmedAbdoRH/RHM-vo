@@ -10,9 +10,7 @@ import com.rhmvo.office.data.AuthService
 import com.rhmvo.office.data.AutomationsErrorFormatter
 import com.rhmvo.office.data.AutomationsRepository
 import com.rhmvo.office.data.FirebaseRestClient
-import com.rhmvo.office.data.FirestoreBackoffTracker
 import com.rhmvo.office.data.FirestoreRepository
-import com.rhmvo.office.data.MessagesRepository
 import com.rhmvo.office.data.PayloadTooLargeException
 import com.rhmvo.office.data.ProfileCache
 import com.rhmvo.office.data.RestErrorFormatter
@@ -37,7 +35,6 @@ import com.rhmvo.office.model.OfficeUnitHelper
 import com.rhmvo.office.model.TaskTrack
 import com.rhmvo.office.model.TaskTrackHelper
 import com.rhmvo.office.model.UserProfile
-import com.rhmvo.office.notifications.MessageSyncController
 import com.rhmvo.office.util.ChatInteractionHelper
 import com.rhmvo.office.util.ImageEncodeResult
 import com.rhmvo.office.util.ImageFailureStage
@@ -115,7 +112,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     private val authService = AuthService(sessionStore)
     private val restClient = FirebaseRestClient(sessionStore)
     private val firestoreRepository = FirestoreRepository(restClient)
-    private val messagesRepository = MessagesRepository.getInstance(appContext)
     private val tasksRepository = TasksRepository.getInstance(appContext)
     private val automationsRepository = AutomationsRepository.getInstance(appContext)
     private val voiceRecorder = VoiceRecorderManager(appContext)
@@ -130,61 +126,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<OfficeUiState> = _uiState.asStateFlow()
     val profiles: StateFlow<Map<String, UserProfile>> = ProfileCache.profiles
 
-    private var messagesListenerJob: Job? = null
     private var tasksListenerJob: Job? = null
     private var automationsListenerJob: Job? = null
     private var recordingTimerJob: Job? = null
 
     init {
-        viewModelScope.launch {
-            tasksRepository.aiEnabled.collect { enabled ->
-                val mode = if (enabled) ChatMessageMode.AI else ChatMessageMode.DIRECT
-                val current = _uiState.value
-                if (current.chatMode != mode || (!enabled && current.targetEmployeeTrack != null)) {
-                    _uiState.update {
-                        it.copy(
-                            chatMode = mode,
-                            targetEmployeeTrack = if (enabled) it.targetEmployeeTrack else null
-                        )
-                    }
-                }
-            }
-        }
         restoreSavedSession()
-    }
-
-    private fun startMessagesObservingOnce(username: String) {
-        if (messagesListenerJob?.isActive == true) return
-        messagesListenerJob = viewModelScope.launch {
-            messagesRepository.startObserving(username)
-            startReadReceiptsOnce(username)
-            launch {
-                messagesRepository.messagesFlow.filterNotNull().collect { list ->
-                    val resolved = list.map { attachLocalMedia(it) }
-                    _uiState.update { current ->
-                        val resolvedIds = resolved.map { it.id }.toHashSet()
-                        val localPending = current.messages.filter {
-                            it.sendState != "sent" && it.id !in resolvedIds
-                        }
-                        current.copy(
-                            messages = resolved + localPending,
-                            hasLoadedMessagesSnapshot = true,
-                            isLoadingMessages = false
-                        )
-                    }
-                }
-            }
-            launch {
-                messagesRepository.errorFlow.collect { err ->
-                    _uiState.update { current ->
-                        current.copy(
-                            isLoadingMessages = false,
-                            chatError = err
-                        )
-                    }
-                }
-            }
-        }
     }
 
     private fun startTasksObservingOnce(username: String) {
@@ -196,7 +143,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             tasksRepository.startObserving(username)
-            tasksRepository.startObservingAiState()
             launch {
                 tasksRepository.tasksSnapshotFlow.filterNotNull().collect { snapshot ->
                     if (_uiState.value.currentUser?.username != username) return@collect
@@ -299,7 +245,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     currentUser = member,
                     needsProfileSetup = false,
-                    isLoadingMessages = true,
                     chatMode = savedChatMode,
                     notificationsServiceEnabled = sessionStore.isNotificationsServiceEnabled()
                 )
@@ -307,14 +252,11 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 ProfileCache.ensureLoaded(firestoreRepository, member.username)
             }
-            startMessagesObservingOnce(member.username)
             startTasksObservingOnce(member.username)
-            MessageSyncController.startOrRestoreIfLoggedIn(appContext)
         } else {
             _uiState.update {
                 it.copy(
                     currentUser = member,
-                    isLoadingMessages = true,
                     chatMode = savedChatMode,
                     notificationsServiceEnabled = sessionStore.isNotificationsServiceEnabled()
                 )
@@ -341,9 +283,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         sessionStore.markProfileSetupDoneFor(member.username)
                     }
                     ProfileCache.ensureLoaded(firestoreRepository, member.username)
-                    startMessagesObservingOnce(member.username)
                     startTasksObservingOnce(member.username)
-                    MessageSyncController.startOrRestoreIfLoggedIn(appContext)
                 }
             }
         }
@@ -421,7 +361,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                             isLoggingIn = false,
                             needsProfileSetup = false,
                             isEditingProfile = false,
-                            isLoadingMessages = true,
                             chatMode = savedChatMode,
                             notificationsServiceEnabled = sessionStore.isNotificationsServiceEnabled()
                         )
@@ -429,9 +368,7 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                     launch {
                         ProfileCache.ensureLoaded(firestoreRepository, member.username)
                     }
-                    startMessagesObservingOnce(member.username)
                     startTasksObservingOnce(member.username)
-                    MessageSyncController.startOrRestoreIfLoggedIn(appContext)
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -769,17 +706,14 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                         needsProfileSetup = false,
                         isEditingProfile = false,
                         profilePhotoBitmap = null,
-                        profileError = null,
-                        isLoadingMessages = if (wasInitialSetup) true else it.isLoadingMessages
+                        profileError = null
                     )
                 }
                 if (wasInitialSetup) {
                     launch {
                         ProfileCache.ensureLoaded(firestoreRepository, user.username)
                     }
-                    startMessagesObservingOnce(user.username)
                     startTasksObservingOnce(user.username)
-                    MessageSyncController.startOrRestoreIfLoggedIn(appContext)
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -797,41 +731,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(selectedTab = tab) }
-    }
-
-    private var readReceiptsStarted = false
-    private var lastMarkedReadMessageId: String? = null
-
-    private fun startReadReceiptsOnce(username: String) {
-        if (readReceiptsStarted) return
-        readReceiptsStarted = true
-        viewModelScope.launch {
-            runCatching {
-                com.rhmvo.office.data.OfficeFirestoreProvider.ensureAuthenticated(appContext, username)
-                com.rhmvo.office.data.ReadReceiptsRepository.startObserving(
-                    com.rhmvo.office.data.OfficeFirestoreProvider.getFirestore(appContext)
-                )
-            }
-        }
-    }
-
-    fun markChatRead() {
-        val user = _uiState.value.currentUser ?: return
-        val newest = _uiState.value.messages.lastOrNull()
-        val newestId = newest?.id
-        if (newestId != null && newestId == lastMarkedReadMessageId) return
-        lastMarkedReadMessageId = newestId
-        val at = maxOf(System.currentTimeMillis(), newest?.createdAtMillis ?: 0L)
-        viewModelScope.launch {
-            runCatching {
-                com.rhmvo.office.data.OfficeFirestoreProvider.ensureAuthenticated(appContext, user.username)
-                com.rhmvo.office.data.ReadReceiptsRepository.markRead(
-                    com.rhmvo.office.data.OfficeFirestoreProvider.getFirestore(appContext),
-                    user.username,
-                    at
-                )
-            }
-        }
     }
 
     fun setTasksTabVisible(visible: Boolean) {
@@ -864,34 +763,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
         startTasksObservingOnce(user.username)
         tasksRepository.manualRetry(user.username)
-    }
-
-    private var isLoadingOlderMessages = false
-    private var noMoreOlderMessages = false
-
-    fun loadOlderMessages() {
-        val user = _uiState.value.currentUser ?: return
-        if (isLoadingOlderMessages || noMoreOlderMessages) return
-        isLoadingOlderMessages = true
-        viewModelScope.launch {
-            val added = messagesRepository.loadOlderPage(user.username)
-            isLoadingOlderMessages = false
-            if (added <= 0) {
-                noMoreOlderMessages = true
-            }
-        }
-    }
-
-    fun retryMessages() {
-        val user = _uiState.value.currentUser ?: return
-        _uiState.update {
-            it.copy(
-                isLoadingMessages = !it.hasLoadedMessagesSnapshot && it.messages.isEmpty(),
-                chatError = null
-            )
-        }
-        startMessagesObservingOnce(user.username)
-        messagesRepository.manualRetry(user.username)
     }
 
     fun retryAutomations() {
@@ -1385,40 +1256,19 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun logout() {
-        messagesListenerJob?.cancel()
-        messagesListenerJob = null
         tasksListenerJob?.cancel()
         tasksListenerJob = null
         automationsListenerJob?.cancel()
         automationsListenerJob = null
-        messagesRepository.stopObserving()
         tasksRepository.stopObserving(clearData = true)
-        tasksRepository.stopObservingAiState()
         automationsRepository.stopObserving(clearData = true)
         tasksRepository.signOut()
         stopRecordingCleanup()
-        MessageSyncController.stopAllOnLogout(appContext)
         ProfileCache.clear()
         sessionStore.clear()
         _uiState.value = OfficeUiState(
             notificationsServiceEnabled = sessionStore.isNotificationsServiceEnabled()
         )
-    }
-
-    fun refreshGroupMessages() {
-        val user = _uiState.value.currentUser ?: return
-        viewModelScope.launch {
-            launch {
-                ProfileCache.ensureLoaded(firestoreRepository, user.username, forceRefresh = false)
-            }
-            if (FirestoreBackoffTracker.isQuotaCoolingDown()) {
-                _uiState.update {
-                    it.copy(chatError = FirestoreBackoffTracker.formatBackoffMessage())
-                }
-                return@launch
-            }
-            messagesRepository.restartIfDisconnected(user.username)
-        }
     }
 
     fun toggleNotificationsService() {
@@ -1626,16 +1476,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(targetEmployeeTrack = null) }
     }
 
-    fun startChatWithEmployee(track: TaskTrack) {
-        _uiState.update {
-            it.copy(
-                targetEmployeeTrack = track,
-                selectedTab = AppTab.INSTRUCTIONS
-            )
-        }
-        markChatRead()
-    }
-
     /**
      * «تنفيذ» on a task or an automation no longer writes into a chat. It flags the task in
      * Firestore so the assistant picks it up and executes it, and the result is written back
@@ -1665,81 +1505,6 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 result.exceptionOrNull()?.message ?: "تعذر إرسال طلب التنفيذ"
             }
             _uiState.update { it.copy(tasksSnackbarMessage = message) }
-        }
-    }
-
-    fun sendTaskExecutionRequest(track: TaskTrack, task: TaskItem) {
-        val state = _uiState.value
-        val user = state.currentUser ?: return
-        if (!tasksRepository.aiEnabled.value) return
-        val text = appContext.getString(
-            R.string.virtual_office_execute_message,
-            track.name,
-            task.text
-        ).trim()
-        if (text.isEmpty()) return
-
-        val mentions = (
-            MentionParser.extractMentionedUsernames(text, profiles.value) +
-                OfficeDirectory.ASSISTANT_USERNAME
-            ).distinct()
-        val docId = FirestoreRepository.generateRandomId()
-        val nowMillis = System.currentTimeMillis()
-        val nowIso = com.rhmvo.office.util.TimestampUtils.formatMillisToIso(nowMillis)
-        val optimisticMessage = ChatMessage(
-            id = docId,
-            roomId = OfficeDirectory.GROUP_ROOM_ID,
-            sender = user.username,
-            text = text,
-            mentions = mentions,
-            createdAtIso = nowIso,
-            createdAtMillis = nowMillis,
-            mode = ChatMessageMode.AI,
-            track = track.name,
-            sendState = "sending"
-        )
-
-        _uiState.update {
-            it.copy(
-                selectedTab = AppTab.INSTRUCTIONS,
-                targetEmployeeTrack = track,
-                chatError = null,
-                messages = it.messages + optimisticMessage
-            )
-        }
-        markChatRead()
-
-        viewModelScope.launch {
-            runCatching {
-                firestoreRepository.sendMessage(
-                    roomId = OfficeDirectory.GROUP_ROOM_ID,
-                    sender = user.username,
-                    text = text,
-                    mentions = mentions,
-                    mode = ChatMessageMode.AI,
-                    track = track.name,
-                    documentId = docId
-                )
-            }.onSuccess {
-                _uiState.update { cur ->
-                    cur.copy(
-                        messages = cur.messages.map { m ->
-                            if (m.id == docId && m.sendState == "sending") m.copy(sendState = "confirmed") else m
-                        }
-                    )
-                }
-            }.onFailure { err ->
-                val msg = RestErrorFormatter.formatArabicRestError(
-                    err = err,
-                    operationPrefix = "تعذر إرسال طلب التنفيذ"
-                )
-                _uiState.update { current ->
-                    current.copy(
-                        messages = current.messages.filterNot { it.id == docId && it.sendState != "sent" },
-                        chatError = msg
-                    )
-                }
-            }
         }
     }
 
@@ -2185,30 +1950,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun attachLocalMedia(message: ChatMessage): ChatMessage {
-        val cached = localMediaCache[message.id]
-        val diskFallback = if ((message.hasImage && message.imageBase64.isNullOrBlank() && cached?.first.isNullOrBlank()) ||
-            (message.hasAudio && message.audioBase64.isNullOrBlank() && cached?.second.isNullOrBlank())
-        ) {
-            MediaFileCache.get(appContext, message.id)
-        } else {
-            null
-        }
-        val resolvedImage = message.imageBase64
-            ?: cached?.first
-            ?: if (message.hasImage) diskFallback else null
-        val resolvedAudio = message.audioBase64
-            ?: cached?.second
-            ?: if (message.hasAudio && !message.hasImage) diskFallback else null
-        return message.copy(
-            imageBase64 = resolvedImage,
-            audioBase64 = resolvedAudio
-        )
-    }
-
     override fun onCleared() {
         super.onCleared()
-        messagesListenerJob?.cancel()
         tasksListenerJob?.cancel()
         automationsListenerJob?.cancel()
         recordingTimerJob?.cancel()
