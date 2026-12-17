@@ -651,7 +651,7 @@ private fun StarRating(rating: Int, onRate: (Int) -> Unit) {
                     tint = if (filled) {
                         MaterialTheme.colorScheme.secondary
                     } else {
-                        MaterialTheme.colorScheme.outline
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     modifier = Modifier.size(14.dp)
                 )
