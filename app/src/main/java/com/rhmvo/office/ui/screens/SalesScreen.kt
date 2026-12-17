@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -384,7 +386,14 @@ fun SalesScreen(currentUser: OfficeMember) {
                                     ).show()
                                 },
                                 onMoveUp = { move(client, -1) },
-                                onMoveDown = { move(client, 1) }
+                                onMoveDown = { move(client, 1) },
+                                onRate = { stars ->
+                                    persist(
+                                        clients.map {
+                                            if (it.id == client.id) it.copy(rating = stars) else it
+                                        }
+                                    )
+                                }
                             )
                         }
                     }
@@ -395,10 +404,10 @@ fun SalesScreen(currentUser: OfficeMember) {
 }
 
 /**
- * One client card. The header carries identity only (badge, name, company and site on one
- * secondary line) with the counted detail arrow pinned to its top corner, and the five controls
- * sit on their own evenly weighted row, so neither side can squeeze the other and a long Arabic
- * name wraps instead of crushing the buttons.
+ * One client card. The header keeps identity on top (badge, name, the counted detail arrow and
+ * the two contact buttons) and the secondary line underneath carries the company, the site and
+ * the five-star rating, so nothing has to be squeezed to make room. The five controls keep their
+ * own evenly weighted row.
  */
 @Composable
 private fun SalesClientCard(
@@ -411,7 +420,8 @@ private fun SalesClientCard(
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
+    onMoveDown: () -> Unit,
+    onRate: (Int) -> Unit
 ) {
     val detailCount = client.needs.size + client.notes.size +
         client.concerns.size + client.whatsapps.size
@@ -439,7 +449,7 @@ private fun SalesClientCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 1.dp)
+                        .padding(top = 2.dp)
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer),
@@ -454,81 +464,91 @@ private fun SalesClientCard(
                 }
                 Spacer(modifier = Modifier.width(9.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = client.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 17.sp
-                    )
-                    if (secondary.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = secondary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            text = client.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 1.dp)
+                            lineHeight = 17.sp,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                }
-                ContactAction(
-                    icon = Icons.Rounded.Call,
-                    label = "اتصال",
-                    tint = MaterialTheme.colorScheme.primary,
-                    enabled = canContact,
-                    onClick = { dialNumber(context, primaryNumber) }
-                )
-                ContactAction(
-                    icon = Icons.Rounded.Chat,
-                    label = "واتساب",
-                    tint = WhatsAppGreen,
-                    enabled = canContact,
-                    onClick = { openWhatsApp(context, primaryNumber) }
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Row(
-                    modifier = Modifier
-                        .padding(top = 1.dp)
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onToggle)
-                        .background(
-                            if (isExpanded) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            }
+                        ContactAction(
+                            icon = Icons.Rounded.Call,
+                            label = "اتصال",
+                            tint = MaterialTheme.colorScheme.primary,
+                            enabled = canContact,
+                            onClick = { dialNumber(context, primaryNumber) }
                         )
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                        .testTag("sales_expand_" + client.id),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = detailCount.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isExpanded) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        ContactAction(
+                            icon = Icons.Rounded.Chat,
+                            label = "واتساب",
+                            tint = WhatsAppGreen,
+                            enabled = canContact,
+                            onClick = { openWhatsApp(context, primaryNumber) }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .padding(start = 2.dp)
+                                .clip(RoundedCornerShape(50))
+                                .clickable(onClick = onToggle)
+                                .background(
+                                    if (isExpanded) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                )
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .testTag("sales_expand_" + client.id),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = detailCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isExpanded) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Icon(
+                                imageVector = if (isExpanded) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = if (isExpanded) "طي" else "فتح التفاصيل",
+                                tint = if (isExpanded) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-                    )
-                    Icon(
-                        imageVector = if (isExpanded) {
-                            Icons.Rounded.KeyboardArrowUp
+                    }
+                    Row(
+                        modifier = Modifier.padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (secondary.isNotEmpty()) {
+                            Text(
+                                text = secondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         } else {
-                            Icons.Rounded.KeyboardArrowDown
-                        },
-                        contentDescription = if (isExpanded) "طي" else "فتح التفاصيل",
-                        tint = if (isExpanded) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        StarRating(rating = client.rating, onRate = onRate)
+                    }
                 }
             }
 
@@ -602,6 +622,38 @@ private fun SalesClientCard(
                     enabled = canMoveDown,
                     modifier = Modifier.weight(1f),
                     onClick = onMoveDown
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Five small stars. Tapping a star sets that rating; tapping the star that is already the rating
+ * clears it back to zero.
+ */
+@Composable
+private fun StarRating(rating: Int, onRate: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        for (star in 1..5) {
+            val filled = star <= rating
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .clickable { onRate(if (rating == star) 0 else star) }
+                    .testTag("sales_star_" + star),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (filled) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    contentDescription = "تقييم " + star,
+                    tint = if (filled) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    },
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
