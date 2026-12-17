@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -143,7 +144,6 @@ import com.rhmvo.office.data.ProfileCache
 import com.rhmvo.office.model.OfficeMember
 import com.rhmvo.office.model.TaskHelper
 import com.rhmvo.office.model.TaskItem
-import com.rhmvo.office.util.TimestampUtils
 import com.rhmvo.office.model.TaskTrack
 import com.rhmvo.office.model.TaskTrackHelper
 import com.rhmvo.office.model.UserProfile
@@ -189,6 +189,7 @@ fun TasksScreen(
     onToggleDone: (TaskItem) -> Unit,
     onToggleStarred: (TaskItem) -> Unit,
     onEditTaskText: (taskId: String, newText: String) -> Unit,
+    onExecuteTask: (TaskItem) -> Unit = {},
     onDeleteTask: (taskId: String) -> Unit,
     onArchiveTask: (TaskItem) -> Unit = {},
     onArchiveCompletedTasks: (List<TaskItem>) -> Unit = {},
@@ -849,6 +850,7 @@ fun TasksScreen(
                                     onTogglePinTrack = onToggleTrackPinned,
                                     onRenameTrackClick = { renamingTrack = it },
                                     onDeleteTrackClick = { onDeleteTrack(it.id) },
+                                    onExecuteClick = onExecuteTask,
                                     onToggleDone = onToggleDone,
                                     onToggleStarred = onToggleStarred,
                                     onEditClick = { editingTask = it },
@@ -941,6 +943,7 @@ private fun TasksReorderableList(
     onEditClick: (TaskItem) -> Unit,
     onDeleteClick: (TaskItem) -> Unit,
     onArchiveClick: (TaskItem) -> Unit,
+    onExecuteClick: (TaskItem) -> Unit,
     onReorderCommit: (List<Pair<String, Long>>) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -987,6 +990,7 @@ private fun TasksReorderableList(
                 onToggleDone = { onToggleDone(task) },
                 onToggleStarred = { onToggleStarred(task) },
                 onEditClick = { onEditClick(task) },
+                onExecuteClick = { onExecuteClick(task) },
                 onDeleteClick = { onDeleteClick(task) },
                 onArchiveClick = { onArchiveClick(task) },
                 dragHandleModifier = Modifier.pointerInput(task.id) {
@@ -1066,6 +1070,7 @@ private fun TaskRowCard(
     onToggleDone: () -> Unit,
     onToggleStarred: () -> Unit,
     onEditClick: () -> Unit,
+    onExecuteClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onArchiveClick: () -> Unit,
     dragHandleModifier: Modifier,
@@ -1200,11 +1205,6 @@ private fun TaskRowCard(
                     }
                 }
 
-                if (task.executionStatus.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(5.dp))
-                    ExecutionStatusLine(task = task)
-                }
-
                 if (task.done) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
@@ -1268,6 +1268,21 @@ private fun TaskRowCard(
                 )
             }
 
+            // «تنفيذ»: asks the assistant to run this task or automation now
+            IconButton(
+                onClick = onExecuteClick,
+                modifier = Modifier
+                    .size(40.dp, 48.dp)
+                    .testTag("task_execute_" + task.id)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "تنفيذ",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
             // Far left: delete red trash icon (no confirmation)
             IconButton(
                 onClick = onDeleteClick,
@@ -1282,73 +1297,6 @@ private fun TaskRowCard(
                     modifier = Modifier.size(20.dp)
                 )
             }
-        }
-    }
-}
-
-/**
- * What happened to a task the assistant was asked to run: the state as a small chip, the time it
- * was asked for or finished, and the result text the assistant wrote back.
- */
-@Composable
-private fun ExecutionStatusLine(task: TaskItem) {
-    val status = task.executionStatus.trim().lowercase()
-    val label = when (status) {
-        "pending" -> "قيد التنفيذ"
-        "running", "in_progress", "started" -> "بيتنفذ"
-        "done", "completed", "success", "succeeded" -> "تم التنفيذ"
-        "failed", "error" -> "فشل التنفيذ"
-        else -> task.executionStatus.trim()
-    }
-    val color = when (status) {
-        "pending", "running", "in_progress", "started" -> MaterialTheme.colorScheme.secondary
-        "done", "completed", "success", "succeeded" -> WhatsAppActionGreen
-        "failed", "error" -> SheetDeleteRed
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val stampMillis = if (task.executionCompletedAtMillis > 0L) {
-        task.executionCompletedAtMillis
-    } else {
-        task.executionRequestedAtMillis
-    }
-    val stamp = if (stampMillis > 0L) TimestampUtils.formatLocalTime(stampMillis) else ""
-
-    Column(modifier = Modifier.testTag("task_execution_" + task.id)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = color.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = color,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-            if (stamp.isNotEmpty()) {
-                Text(
-                    text = stamp,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        if (task.executionResult.isNotBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = task.executionResult,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("task_execution_result_" + task.id)
-            )
         }
     }
 }
@@ -1655,7 +1603,7 @@ private fun AutomationTaskDialog(
                     }
                 }
                 Text(
-                    text = "الطلب بيتسجل على المهمة، والمساعد ينفذها ويكتب النتيجة هنا.",
+                    text = "التخزين فقط: مفيش تنفيذ مجدول لسه.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1764,6 +1712,7 @@ private fun TrackStripsAccordion(
     onToggleDone: (TaskItem) -> Unit,
     onToggleStarred: (TaskItem) -> Unit,
     onEditClick: (TaskItem) -> Unit,
+    onExecuteClick: (TaskItem) -> Unit,
     onDeleteClick: (TaskItem) -> Unit,
     onArchiveClick: (TaskItem) -> Unit,
     modifier: Modifier = Modifier
@@ -1797,6 +1746,7 @@ private fun TrackStripsAccordion(
                 onToggleDone = onToggleDone,
                 onToggleStarred = onToggleStarred,
                 onEditClick = onEditClick,
+                onExecuteClick = onExecuteClick,
                 onDeleteClick = onDeleteClick,
                 onArchiveClick = onArchiveClick
             )
@@ -1823,6 +1773,7 @@ private fun TrackStripCard(
     onToggleDone: (TaskItem) -> Unit,
     onToggleStarred: (TaskItem) -> Unit,
     onEditClick: (TaskItem) -> Unit,
+    onExecuteClick: (TaskItem) -> Unit,
     onDeleteClick: (TaskItem) -> Unit,
     onArchiveClick: (TaskItem) -> Unit
 ) {
@@ -2054,6 +2005,7 @@ private fun TrackStripCard(
                                 onToggleDone = { onToggleDone(task) },
                                 onToggleStarred = { onToggleStarred(task) },
                                 onEditClick = { onEditClick(task) },
+                                onExecuteClick = { onExecuteClick(task) },
                                 onDeleteClick = { onDeleteClick(task) },
                                 onArchiveClick = { onArchiveClick(task) },
                                 dragHandleModifier = Modifier,
