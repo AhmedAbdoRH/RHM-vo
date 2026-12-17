@@ -33,12 +33,6 @@
             </intent-filter>
         </activity>
 
-        <service
-            android:name=".notifications.MessageSyncForegroundService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
         <receiver
             android:name=".notifications.BootCompletedReceiver"
             android:enabled="true"
