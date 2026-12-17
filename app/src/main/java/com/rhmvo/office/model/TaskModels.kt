@@ -38,7 +38,10 @@ data class TaskItem(
     // them and read back as ordinary tasks.
     val kind: String = TaskHelper.KIND_TASK,
     val description: String = "",
-    val schedule: String = ""
+    val schedule: String = "",
+    // Which half of the office owns this task/automation. Null on documents written before
+    // units existed; OfficeUnitHelper resolves those from their path.
+    val unitId: String? = null
 ) {
     val isAutomation: Boolean get() = kind == TaskHelper.KIND_AUTOMATION
 }
@@ -112,6 +115,9 @@ object TaskHelper {
             ?.takeIf { it.isNotEmpty() } ?: KIND_TASK
         val description = (data[FIELD_DESCRIPTION] as? String)?.trim().orEmpty()
         val schedule = (data[FIELD_SCHEDULE] as? String)?.trim().orEmpty()
+        val unitId = (data[OfficeUnitHelper.FIELD_UNIT_ID] as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         return TaskItem(
             id = id,
@@ -124,7 +130,8 @@ object TaskHelper {
             archived = archived,
             kind = kind,
             description = description,
-            schedule = schedule
+            schedule = schedule,
+            unitId = unitId
         )
     }
 
