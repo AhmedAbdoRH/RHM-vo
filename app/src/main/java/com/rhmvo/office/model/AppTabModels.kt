@@ -7,6 +7,7 @@ enum class AppTab(
     INSTRUCTIONS(title = "التعليمات"),
     TASKS(title = "المهام"),
     VIRTUAL_OFFICE(title = "مكتب RHM"),
+    SALES(title = "المبيعات"),
     TAGR_ONLINE(
         title = "تاجر أونلاين",
         url = "https://tagr-online.rehlathadaf.workers.dev/tagr-online"
@@ -14,10 +15,6 @@ enum class AppTab(
     SITES_AND_APPS(
         title = "المواقع والتطبيقات",
         url = "https://rh-net.rehlathadaf.workers.dev/"
-    ),
-    SALES(
-        title = "المبيعات",
-        url = "https://rhm-sales.ai.studio/"
     );
 
     companion object {
