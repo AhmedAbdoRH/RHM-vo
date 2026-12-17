@@ -1654,6 +1654,20 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Row-level «تنفيذ» on the tasks page: same queue as the office screen. */
+    fun requestTaskExecution(task: TaskItem) {
+        val user = _uiState.value.currentUser ?: return
+        viewModelScope.launch {
+            val result = tasksRepository.requestExecution(user.username, task.id)
+            val message = if (result.isSuccess) {
+                "تم إرسال طلب التنفيذ"
+            } else {
+                result.exceptionOrNull()?.message ?: "تعذر إرسال طلب التنفيذ"
+            }
+            _uiState.update { it.copy(tasksSnackbarMessage = message) }
+        }
+    }
+
     fun sendTaskExecutionRequest(track: TaskTrack, task: TaskItem) {
         val state = _uiState.value
         val user = state.currentUser ?: return
