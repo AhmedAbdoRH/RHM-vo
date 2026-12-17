@@ -89,6 +89,7 @@ import com.rhmvo.office.model.AppTab
 import com.rhmvo.office.model.TabSwipeNavigator
 import com.rhmvo.office.model.TaskHelper
 import com.rhmvo.office.notifications.ReminderScheduler
+import com.rhmvo.office.notifications.MessageSyncController
 import com.rhmvo.office.notifications.NotificationHelper
 import com.rhmvo.office.ui.OfficeViewModel
 import com.rhmvo.office.ui.screens.InstructionsScreen
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestNotificationPermissionIfNeeded()
         NotificationHelper.ensureChannels(this)
+        MessageSyncController.cancelLegacyWork(this)
         ReminderScheduler.ensureScheduled(this)
         setContent {
             RhmVoApp()
