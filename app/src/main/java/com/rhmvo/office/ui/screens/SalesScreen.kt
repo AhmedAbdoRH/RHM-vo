@@ -1,5 +1,8 @@
 package com.rhmvo.office.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
@@ -34,6 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -414,6 +419,9 @@ private fun SalesClientCard(
     val secondary = listOf(client.company.trim(), client.website.trim())
         .filter { it.isNotEmpty() }
         .joinToString(" · ")
+    val context = LocalContext.current
+    val primaryNumber = client.whatsapps.firstOrNull()?.trim().orEmpty()
+    val canContact = primaryNumber.count { it.isDigit() } >= 7
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -466,7 +474,21 @@ private fun SalesClientCard(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                ContactAction(
+                    icon = Icons.Rounded.Call,
+                    label = "اتصال",
+                    tint = MaterialTheme.colorScheme.primary,
+                    enabled = canContact,
+                    onClick = { dialNumber(context, primaryNumber) }
+                )
+                ContactAction(
+                    icon = Icons.Rounded.Chat,
+                    label = "واتساب",
+                    tint = WhatsAppGreen,
+                    enabled = canContact,
+                    onClick = { openWhatsApp(context, primaryNumber) }
+                )
+                Spacer(modifier = Modifier.width(4.dp))
                 Row(
                     modifier = Modifier
                         .padding(top = 1.dp)
@@ -583,6 +605,67 @@ private fun SalesClientCard(
                 )
             }
         }
+    }
+}
+
+private val WhatsAppGreen = Color(0xFF25D366)
+
+/**
+ * Call and WhatsApp, in the card header next to the identity. Disabled when the client has no
+ * usable number, so the card keeps its shape and nothing fires a broken intent.
+ */
+@Composable
+private fun ContactAction(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(28.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (enabled) tint else tint.copy(alpha = 0.3f),
+            modifier = Modifier.size(17.dp)
+        )
+    }
+}
+
+/** Keeps a leading + so international numbers dial correctly, drops spaces and dashes. */
+private fun dialableNumber(raw: String): String {
+    val trimmed = raw.trim()
+    val digits = trimmed.filter { it.isDigit() }
+    if (digits.isEmpty()) return ""
+    return if (trimmed.startsWith("+")) "+" + digits else digits
+}
+
+/** wa.me takes the number as digits only, no + and no spaces. */
+private fun whatsAppNumber(raw: String): String = raw.filter { it.isDigit() }
+
+private fun dialNumber(context: Context, raw: String) {
+    val number = dialableNumber(raw)
+    if (number.isEmpty()) return
+    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number))
+    try {
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "مفيش تطبيق اتصال على الجهاز", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun openWhatsApp(context: Context, raw: String) {
+    val number = whatsAppNumber(raw)
+    if (number.isEmpty()) return
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + number))
+    try {
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "مفيش واتساب على الجهاز", Toast.LENGTH_SHORT).show()
     }
 }
 
