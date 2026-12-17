@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -347,7 +348,8 @@ fun SalesScreen(currentUser: OfficeMember) {
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("sales_clients_list"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 96.dp)
                     ) {
                         items(clients, key = { it.id }) { client ->
                             val index = clients.indexOfFirst { it.id == client.id }
@@ -388,9 +390,10 @@ fun SalesScreen(currentUser: OfficeMember) {
 }
 
 /**
- * One client card, built so neither half can squeeze the other: the header carries identity
- * only (initial, name, company, website) and the arrow with the detail count; the five controls
- * get a row of their own, evenly weighted, so a long Arabic name wraps instead of crushing them.
+ * One client card. The header carries identity only (badge, name, company and site on one
+ * secondary line) with the counted detail arrow pinned to its top corner, and the five controls
+ * sit on their own evenly weighted row, so neither side can squeeze the other and a long Arabic
+ * name wraps instead of crushing the buttons.
  */
 @Composable
 private fun SalesClientCard(
@@ -408,6 +411,9 @@ private fun SalesClientCard(
     val detailCount = client.needs.size + client.notes.size +
         client.concerns.size + client.whatsapps.size
     val initial = client.name.trim().firstOrNull()?.toString() ?: "؟"
+    val secondary = listOf(client.company.trim(), client.website.trim())
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -420,12 +426,13 @@ private fun SalesClientCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(start = 12.dp, end = 8.dp, top = 9.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.Top
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .padding(top = 1.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
@@ -437,7 +444,7 @@ private fun SalesClientCard(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(9.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = client.name,
@@ -446,32 +453,23 @@ private fun SalesClientCard(
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        lineHeight = 19.sp
+                        lineHeight = 17.sp
                     )
-                    if (client.company.isNotBlank()) {
+                    if (secondary.isNotEmpty()) {
                         Text(
-                            text = client.company,
+                            text = secondary,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                    }
-                    if (client.website.isNotBlank()) {
-                        Text(
-                            text = client.website,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp)
+                            modifier = Modifier.padding(top = 1.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Row(
                     modifier = Modifier
+                        .padding(top = 1.dp)
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = onToggle)
                         .background(
@@ -481,13 +479,13 @@ private fun SalesClientCard(
                                 MaterialTheme.colorScheme.surfaceVariant
                             }
                         )
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                         .testTag("sales_expand_" + client.id),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = detailCount.toString(),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isExpanded) {
                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -507,7 +505,7 @@ private fun SalesClientCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -519,21 +517,21 @@ private fun SalesClientCard(
                     SalesSection(title = "معلومات", items = client.notes)
                     SalesSection(title = "المخاوف", items = client.concerns)
                     if (client.whatsapps.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "واتساب",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = client.whatsapps.joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
 
@@ -541,7 +539,7 @@ private fun SalesClientCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SalesControl(
@@ -600,13 +598,13 @@ private fun SalesControl(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(36.dp)
+        modifier = modifier.height(34.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (enabled) tint else tint.copy(alpha = 0.35f),
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 }
