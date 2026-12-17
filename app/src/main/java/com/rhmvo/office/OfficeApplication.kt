@@ -45,12 +45,11 @@ class OfficeApplication : Application(), Application.ActivityLifecycleCallbacks 
 
     override fun onActivityDestroyed(activity: Activity) = Unit
 
-    // Realtime listeners are foreground-only. With the app closed the foreground
-    // service polls the incremental path, so no 30-message snapshot is paid in background.
+    // Resume task and automation listeners while the app is in the foreground.
     private fun resumeRealtimeSync() {
         val username = SessionStore(this).getSavedUsername() ?: return
-        TasksRepository.getInstance(this).startObserving(username, forceManual = true)
-        AutomationsRepository.getInstance(this).startObserving(username, forceManual = true)
+        TasksRepository.getInstance(this).startObserving(username)
+        AutomationsRepository.getInstance(this).startObserving(username)
     }
 
     private fun pauseRealtimeSync() {
