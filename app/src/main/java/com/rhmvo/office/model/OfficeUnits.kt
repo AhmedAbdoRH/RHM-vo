@@ -27,7 +27,7 @@ object OfficeUnitHelper {
     val defaultUnits: List<OfficeUnit> = listOf(
         OfficeUnit(
             id = UNIT_PROGRAMMING,
-            name = "البرمجة وتاجر اونلاين",
+            name = "البرمجة والتطوير",
             slackChannelId = CHANNEL_PROGRAMMING,
             order = 1L
         ),
