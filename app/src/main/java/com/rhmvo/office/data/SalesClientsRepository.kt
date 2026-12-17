@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -23,7 +24,9 @@ data class SalesClient(
     val needs: List<String> = emptyList(),
     val notes: List<String> = emptyList(),
     val concerns: List<String> = emptyList(),
-    val whatsapps: List<String> = emptyList()
+    val whatsapps: List<String> = emptyList(),
+    // 0 means unrated; 1..5 is the star rating shown on the card.
+    val rating: Int = 0
 )
 
 /**
@@ -37,8 +40,14 @@ object SalesClientsRepository {
     const val DOC_ID = "_clients"
     const val SEED_ASSET = "sales_clients.json"
 
+    // When Firestore refuses a write (the free daily quota is the usual reason) the whole client
+    // list is kept here and pushed again the next time the page loads or saves.
+    private const val PENDING_PREFS = "sales_clients_pending"
+    private const val PENDING_KEY = "pending_items"
+
     suspend fun load(context: Context, username: String): Result<List<SalesClient>> =
         withContext(Dispatchers.IO) {
+            val pending = readPending(context)
             try {
                 OfficeFirestoreProvider.ensureAuthenticated(context, username)
                 val document = OfficeFirestoreProvider.getFirestore(context)
@@ -47,7 +56,12 @@ object SalesClientsRepository {
                     .get()
                     .awaitSalesTask()
                 val stored = parse(document.data)
-                if (stored.isNotEmpty()) {
+                if (pending.isNotEmpty()) {
+                    // A change made while the database was refusing writes wins over the server
+                    // copy, and the moment a write gets through the queue is cleared.
+                    runCatching { save(context, username, pending) }
+                    Result.success(pending)
+                } else if (stored.isNotEmpty()) {
                     Result.success(stored)
                 } else {
                     val seeded = seedFromAsset(context)
@@ -60,11 +74,15 @@ object SalesClientsRepository {
                     }
                 }
             } catch (e: Throwable) {
-                val seeded = seedFromAsset(context)
-                if (seeded.isNotEmpty()) {
-                    Result.success(seeded)
+                if (pending.isNotEmpty()) {
+                    Result.success(pending)
                 } else {
-                    Result.failure(e)
+                    val seeded = seedFromAsset(context)
+                    if (seeded.isNotEmpty()) {
+                        Result.success(seeded)
+                    } else {
+                        Result.failure(e)
+                    }
                 }
             }
         }
@@ -77,18 +95,7 @@ object SalesClientsRepository {
         try {
             OfficeFirestoreProvider.ensureAuthenticated(context, username)
             val payload = hashMapOf<String, Any>(
-                "items" to clients.map { client ->
-                    hashMapOf<String, Any>(
-                        "id" to client.id,
-                        "name" to client.name,
-                        "company" to client.company,
-                        "website" to client.website,
-                        "needs" to client.needs,
-                        "notes" to client.notes,
-                        "concerns" to client.concerns,
-                        "whatsapps" to client.whatsapps
-                    )
-                },
+                "items" to clientMaps(clients),
                 "updatedAt" to FieldValue.serverTimestamp(),
                 "updatedBy" to username
             )
@@ -97,11 +104,77 @@ object SalesClientsRepository {
                 .document(DOC_ID)
                 .set(payload)
                 .awaitSalesTask()
+            clearPending(context)
             Result.success(Unit)
         } catch (e: Throwable) {
+            // Keep the change on the device so a rating taken while the quota is exhausted is
+            // not lost; the next successful load or save pushes it.
+            writePending(context, clients)
             Result.failure(e)
         }
     }
+
+    private fun clientMaps(clients: List<SalesClient>): List<Map<String, Any>> = clients.map { client ->
+        hashMapOf<String, Any>(
+            "id" to client.id,
+            "name" to client.name,
+            "company" to client.company,
+            "website" to client.website,
+            "needs" to client.needs,
+            "notes" to client.notes,
+            "concerns" to client.concerns,
+            "whatsapps" to client.whatsapps,
+            "rating" to client.rating
+        )
+    }
+
+    private fun pendingPrefs(context: Context) =
+        context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
+
+    private fun writePending(context: Context, clients: List<SalesClient>) {
+        runCatching {
+            val array = JSONArray()
+            clients.forEach { client ->
+                val item = JSONObject()
+                item.put("id", client.id)
+                item.put("name", client.name)
+                item.put("company", client.company)
+                item.put("website", client.website)
+                item.put("needs", JSONArray(client.needs))
+                item.put("notes", JSONArray(client.notes))
+                item.put("concerns", JSONArray(client.concerns))
+                item.put("whatsapps", JSONArray(client.whatsapps))
+                item.put("rating", client.rating)
+                array.put(item)
+            }
+            pendingPrefs(context).edit().putString(PENDING_KEY, array.toString()).apply()
+        }
+    }
+
+    private fun clearPending(context: Context) {
+        runCatching { pendingPrefs(context).edit().remove(PENDING_KEY).apply() }
+    }
+
+    private fun readPending(context: Context): List<SalesClient> = runCatching {
+        val raw = pendingPrefs(context).getString(PENDING_KEY, null) ?: return emptyList()
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val name = item.optString("name").trim()
+            if (name.isEmpty()) return@mapNotNull null
+            SalesClient(
+                id = item.optString("id").ifBlank { newId() },
+                name = name,
+                company = item.optString("company").trim(),
+                website = item.optString("website").trim(),
+                needs = readStringList(item.optJSONArray("needs")),
+                notes = readStringList(item.optJSONArray("notes")),
+                concerns = readStringList(item.optJSONArray("concerns")),
+                whatsapps = readStringList(item.optJSONArray("whatsapps")),
+                rating = item.optInt("rating", 0)
+            )
+        }
+    }.getOrDefault(emptyList())
 
     fun newId(): String = "client_" + UUID.randomUUID().toString().replace("-", "").take(10)
 
@@ -120,7 +193,8 @@ object SalesClientsRepository {
                 needs = readStringList(item.optJSONArray("needs")),
                 notes = readStringList(item.optJSONArray("notes")),
                 concerns = readStringList(item.optJSONArray("concerns")),
-                whatsapps = readStringList(item.optJSONArray("whatsapps"))
+                whatsapps = readStringList(item.optJSONArray("whatsapps")),
+                rating = item.optInt("rating", 0)
             )
         }
     }.getOrDefault(emptyList())
@@ -146,7 +220,8 @@ object SalesClientsRepository {
                 needs = stringList(map["needs"]),
                 notes = stringList(map["notes"]),
                 concerns = stringList(map["concerns"]),
-                whatsapps = stringList(map["whatsapps"])
+                whatsapps = stringList(map["whatsapps"]),
+                rating = (map["rating"] as? Number)?.toInt()?.coerceIn(0, 5) ?: 0
             )
         }
     }
