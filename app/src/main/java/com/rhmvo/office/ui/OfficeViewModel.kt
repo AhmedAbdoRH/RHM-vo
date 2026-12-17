@@ -33,6 +33,7 @@ import com.rhmvo.office.model.OfficeMember
 import com.rhmvo.office.model.ReactionType
 import com.rhmvo.office.model.TaskHelper
 import com.rhmvo.office.model.TaskItem
+import com.rhmvo.office.model.OfficeUnitHelper
 import com.rhmvo.office.model.TaskTrack
 import com.rhmvo.office.model.TaskTrackHelper
 import com.rhmvo.office.model.UserProfile
@@ -972,6 +973,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         if (trimmed.isEmpty()) return
         val nextOrder = TaskHelper.nextOrderForNewTask(state.tasks)
         val activeTrackId = trackId.takeIf { it != TaskTrack.DEFAULT_ID }
+        val unitId = OfficeUnitHelper.resolveUnitId(
+            explicitUnitId = null,
+            trackName = state.tracks.firstOrNull { it.id == (activeTrackId ?: TaskTrack.DEFAULT_ID) }?.name
+        )
 
         viewModelScope.launch {
             tasksRepository.addTask(
@@ -979,7 +984,8 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 text = trimmed,
                 starred = starred,
                 order = nextOrder,
-                trackId = activeTrackId
+                trackId = activeTrackId,
+                unitId = unitId
             ).onFailure { err ->
                 _uiState.update { current ->
                     current.copy(
@@ -1007,6 +1013,10 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
         if (trimmedTitle.isEmpty() || trimmedDescription.isEmpty()) return
         val nextOrder = TaskHelper.nextOrderForNewTask(state.tasks)
         val activeTrackId = trackId.takeIf { it != TaskTrack.DEFAULT_ID }
+        val unitId = OfficeUnitHelper.resolveUnitId(
+            explicitUnitId = null,
+            trackName = state.tracks.firstOrNull { it.id == (activeTrackId ?: TaskTrack.DEFAULT_ID) }?.name
+        )
 
         viewModelScope.launch {
             tasksRepository.addTask(
@@ -1017,11 +1027,12 @@ class OfficeViewModel(application: Application) : AndroidViewModel(application) 
                 trackId = activeTrackId,
                 description = trimmedDescription,
                 schedule = schedule.trim(),
-                kind = TaskHelper.KIND_AUTOMATION
+                kind = TaskHelper.KIND_AUTOMATION,
+                unitId = unitId
             ).onSuccess {
                 _uiState.update { current ->
                     current.copy(
-                        tasksSnackbarMessage = "تمت إضافة الأتمتة. التنفيذ المجدول هيتفعّل في تحديث جاي."
+                        tasksSnackbarMessage = "تمت إضافة الأتمتة في " + OfficeUnitHelper.unitById(unitId)!!.name + "."
                     )
                 }
             }.onFailure { err ->
