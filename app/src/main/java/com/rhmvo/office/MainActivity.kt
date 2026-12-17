@@ -460,7 +460,7 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                                     },
                                                     onDeleteTask = viewModel::deleteTask,
                                                     onExecuteTask = { track, task ->
-                                                        viewModel.sendTaskExecutionRequest(track, task)
+                                                        viewModel.requestTaskExecution(track, task)
                                                     },
                                                     onChatWithEmployee = { },
                                                     onOpenGroupChat = { }
