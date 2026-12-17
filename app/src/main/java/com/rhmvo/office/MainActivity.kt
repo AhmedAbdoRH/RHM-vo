@@ -432,6 +432,7 @@ fun RhmVoApp(viewModel: OfficeViewModel = viewModel()) {
                                                         onToggleDone = viewModel::toggleTaskDone,
                                                         onToggleStarred = viewModel::toggleTaskStarred,
                                                         onEditTaskText = viewModel::editTaskText,
+                                                        onExecuteTask = viewModel::requestTaskExecution,
                                                         onDeleteTask = viewModel::deleteTask,
                                                         onArchiveTask = { task -> viewModel.setTaskArchived(task, archived = true) },
                                                         onArchiveCompletedTasks = viewModel::archiveCompletedTasks,
